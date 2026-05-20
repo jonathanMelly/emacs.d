@@ -2362,21 +2362,41 @@ PATH can be a file or directory."
   :commands (edit-indirect-region))
 
 
-(defun my/emacs-frame (file-or-command &optional frame-name create-new-frame)
+(defun my/emacs-frame (file-or-command &optional frame-name create-new-frame wait)
   "Open FILE-OR-COMMAND in a frame named FRAME-NAME, reuse if exists.
 Focus is forced aggressively for Windows compatibility.
 If FILE-OR-COMMAND starts with '(', evaluate it as an Emacs command.
-Otherwise, open it as a file."
+Otherwise, open it as a file.
+WAIT, if non-nil, is a path to a sentinel file that will be deleted when
+the frame is closed, allowing external processes to block until done."
   (let* ((frame (when frame-name
                   (seq-find 
                    (lambda (f) (string= (frame-parameter f 'name) frame-name))
                    (frame-list)))))
     
     ;; Determine the target frame (reuse existing or create new)
-    (setq frame 
-          (if (and frame (not create-new-frame))
-              frame
-            (make-frame (when frame-name `((name . ,frame-name))))))
+    (setq frame
+          (cond
+            ;; Reuse existing named frame
+            ((and frame (not create-new-frame)) frame)
+            ;; emacsclientw auto-created a bare client frame — reuse it instead of
+            ;; spawning a second frame. Find any visible client frame with no
+            ;; specific name (the daemon's own invisible frame is excluded by
+            ;; frame-visible-p).
+            ((and (not create-new-frame)
+                  (seq-find (lambda (f)
+                              (and (frame-parameter f 'client)
+                                   (frame-visible-p f)))
+                            (frame-list)))
+             (let ((f (seq-find (lambda (f)
+                                  (and (frame-parameter f 'client)
+                                       (frame-visible-p f)))
+                                (frame-list))))
+               (when frame-name
+                 (set-frame-parameter f 'name frame-name))
+               f))
+            ;; Otherwise create a new frame
+            (t (make-frame (when frame-name `((name . ,frame-name)))))))
 
     ;; --- CRITICAL FOCUS BLOCK (Applied to BOTH cases) ---
     ;; 1. Raise the window to the top of the Z-order
@@ -2394,7 +2414,19 @@ Otherwise, open it as a file."
     ;; Execute the payload
     (if (string-prefix-p "(" file-or-command)
         (eval (read file-or-command))
-      (find-file file-or-command))))
+      (find-file file-or-command))
+
+    ;; If wait sentinel provided, delete it when this frame is closed
+    (when wait
+      (let* ((target-frame frame)
+             (sentinel wait)
+             (sym (make-symbol "my/frame-sentinel-hook")))
+        (fset sym
+              `(lambda (f)
+                 (when (eq f ',target-frame)
+                   (ignore-errors (delete-file ,sentinel)))))
+        (remove-hook 'delete-frame-functions sym)
+        (add-hook 'delete-frame-functions sym)))))
 
 (custom-set-variables
  ;; custom-set-variables was added by Custom.
