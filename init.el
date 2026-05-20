@@ -2107,6 +2107,7 @@ If PROMPT-USER is non-nil, let user edit the command."
     (treemacs-display-current-project-exclusively)))
 
 (add-hook 'treemacs-post-buffer-init-hook #'my/treemacs-show-current-project)
+(setq treemacs-project-follow-mode 1)
 
 
 (defun guit ()
