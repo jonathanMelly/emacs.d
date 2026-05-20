@@ -379,7 +379,8 @@
 ;;; Notification
 ;;notifications
 ;;Currently using external ps1 script using BurntToast... + org wild notifier
-;;Could be simplified (but losing os style notification) using cross-platform org-notify [https://elpa.gnu.org/packages/org-notify.html]     
+;;Could be simplified (but losing os style notification) using cross-platform org-notify [https://elpa.gnu.org/packages/org-notify.html]
+;; warning, this requires Install-Module -Name BurntToast but handled by toast.ps1 (si tout va bien)
 
 (defun my/toast (info)
   "Display a notification using the appropriate method for each platform."
@@ -393,7 +394,7 @@
           ;; Use terminal-notifier if available (better)
           (start-process-shell-command 
            "notification" nil
-           (format "terminal-notifier -title '%s' -message '%s' -sender org.gnu.Emacs"
+           (format "terminal-notifier -title %s -message %s -sender org.gnu.Emacs"
                    (shell-quote-argument title)
                    (shell-quote-argument message)))
         ;; Fallback to osascript (built-in)
@@ -411,13 +412,13 @@
         (if (and (file-exists-p toast-script-path)
                  (file-exists-p emacs-exe-path))
             ;; Use BurntToast
-            (let ((ps-command (format 
-                              "powershell -Command \"& '%s' -Title '%s' -Message '%s' -AppID '%s'\""
-                              toast-script-path
-                              (replace-regexp-in-string "'" "''" title)
-                              (replace-regexp-in-string "'" "''" message)
-                              emacs-exe-path)))
-              (start-process-shell-command "toast-notification" nil ps-command))
+            
+  (start-process "toast-notification" nil
+                 "powershell"
+                 "-File" toast-script-path
+                 "-Title" title
+                 "-Message" message
+                 "-AppID" emacs-exe-path)
           
           ;; Fallback to simple Windows notification
           (start-process-shell-command 
@@ -431,7 +432,7 @@
       (if (executable-find "notify-send")
           (start-process-shell-command 
            "notification" nil
-           (format "notify-send '%s' '%s'"
+           (format "notify-send %s %s"
                    (shell-quote-argument title)
                    (shell-quote-argument message)))
         (message "Notification: %s - %s" title message)))
@@ -455,7 +456,7 @@
 (use-package org-wild-notifier :ensure (:host github :repo "jonathanMelly/org-wild-notifier.el")
   :config
   (setq org-wild-notifier-alert-time '(1440 600 60 5 3))
-  (setq org-wild-notifier-day-wide-alert-times '("07:00" "10:00" "12:00" "15:00" "17:30" "20:00"))
+  (setq org-wild-notifier-day-wide-alert-times '("07:00" "08:00" "09:31" "10:00" "12:00" "15:00" "17:30" "20:00" "22:00"))
   (org-wild-notifier-mode 1)
   )
 
@@ -2008,6 +2009,7 @@ If PROMPT-USER is non-nil, let user edit the command."
         ("C-x t s"       . treemacs-select-window)
         ("C-x t 1"   . treemacs-delete-other-windows)
         ("C-x t t"   . treemacs)
+	
         ("C-x t d"   . treemacs-select-directory)
         ("C-x t B"   . treemacs-bookmark)
 					;("C-x t C-t" . treemacs-find-file)
