@@ -164,6 +164,15 @@
      (num-b nil)
      (t (string< desc-a desc-b)))))
 
+;; hl-todo: highlight TODO/FIXME keywords — declared here as magit-todos depends on it
+(use-package hl-todo
+  :ensure t
+  :config
+  (add-hook 'flymake-mode-hook
+            (lambda ()
+              (hl-todo-mode 1)
+              (add-hook 'flymake-diagnostic-functions #'hl-todo-flymake nil t))))
+
 (use-package magit-todos
   :ensure t
   :after (magit hl-todo)
@@ -1072,15 +1081,6 @@ Navigate through window configuration history with instant preview."
   (yas-global-mode 1))
 
 (use-package yasnippet-snippets :ensure t)
-
-;; hl-todo: highlight TODO/FIXME keywords, integrated with flymake
-(use-package hl-todo
-  :ensure t
-  :config
-  (add-hook 'flymake-mode-hook
-            (lambda ()
-              (hl-todo-mode 1)
-              (add-hook 'flymake-diagnostic-functions #'hl-todo-flymake nil t))))
 
 (use-package browse-at-remote :ensure t)
 
