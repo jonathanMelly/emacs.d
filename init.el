@@ -1496,11 +1496,13 @@ Always adds open buffers and recentf history."
                             "apparent_temperature" "wind_direction_10m"
                             "wind_gusts_10m" "wind_speed_10m"))))))
 
-;; Wakatime: coding time tracking
-(use-package wakatime-mode :ensure t)
-(global-wakatime-mode)
-(when (eq system-type 'windows-nt)
-  (setq wakatime-cli-path "C:\\ws\\apps\\scoop\\apps\\python\\current\\Scripts\\wakatime.exe"))
+;; Wakatime: coding time tracking — deferred until after init
+(use-package wakatime-mode
+  :ensure t
+  :init
+  (when (eq system-type 'windows-nt)
+    (setq wakatime-cli-path "C:\\ws\\apps\\scoop\\apps\\python\\current\\Scripts\\wakatime.exe"))
+  :hook (after-init . global-wakatime-mode))
 
 ;; drag-stuff: move lines/regions with M-arrow keys
 (use-package drag-stuff
