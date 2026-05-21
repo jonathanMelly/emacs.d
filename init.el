@@ -426,6 +426,9 @@ Navigate through window configuration history with instant preview."
                   (interactive)
                   (my/open-with-totalcmd (or (buffer-file-name) default-directory))))
 
+(global-set-key (kbd "C-c z") #'my/lazygit)    ;; lazygit in external terminal
+
+
 ;;; Completion
 ;; https://github.com/minad/vertico
 (use-package vertico :ensure (:wait t :files (:defaults "extensions/*"))
