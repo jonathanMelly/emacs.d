@@ -420,6 +420,11 @@ Navigate through window configuration history with instant preview."
 (global-set-key (kbd "M-<f12>") (key-binding (kbd "M-%")))
 (global-set-key (kbd "C-M-<f12>") (key-binding (kbd "C-M-%")))
 
+;; Open Total Commander at current buffer's location (or default-directory)
+(global-set-key (kbd "C-c t")
+                (lambda ()
+                  (interactive)
+                  (my/open-with-totalcmd (or (buffer-file-name) default-directory))))
 
 ;;; Completion
 ;; https://github.com/minad/vertico
