@@ -92,6 +92,9 @@
   :after with-editor
   :config
   (setq magit-define-global-key-bindings "recommended")
+  ;; Bypass the Git Bash wrapper executable entirely
+  (setq magit-git-executable "c:\\ws\\apps\\scoop\\apps\\git\\2.47.1.2\\mingw64\\bin\\git.exe")
+
 
   ;; Get the default full hook list from magit's standard-value
   (defvar magit-full-status-sections-hook
@@ -421,10 +424,23 @@ Navigate through window configuration history with instant preview."
 (global-set-key (kbd "C-M-<f12>") (key-binding (kbd "C-M-%")))
 
 ;; Open Total Commander at current buffer's location (or default-directory)
-(global-set-key (kbd "C-c t")
-                (lambda ()
-                  (interactive)
-                  (my/open-with-totalcmd (or (buffer-file-name) default-directory))))
+(defun my/open-totalcmd-here ()
+  "Open Total Commander at current buffer's file location or default-directory."
+  (interactive)
+  (my/open-with-totalcmd (or (buffer-file-name) default-directory)))
+
+(global-set-key (kbd "C-c t") #'my/open-totalcmd-here)
+
+(defun my/open-conemu-here ()
+  "Open ConEmu terminal in current buffer's directory."
+  (interactive)
+  (let ((dir (expand-file-name
+              (if (buffer-file-name)
+                  (file-name-directory (buffer-file-name))
+                default-directory))))
+    (start-process "conemu" nil "ConEmu64" "/dir" dir)))
+
+(global-set-key (kbd "C-c x") #'my/open-conemu-here)  ;; ConEmu terminal here
 
 (global-set-key (kbd "C-c z") #'my/lazygit)    ;; lazygit in external terminal
 
@@ -659,6 +675,15 @@ Navigate through window configuration history with instant preview."
         ("C-x t f"   . my/treemacs-workspace-find-file)
         ("C-x t M-t" . treemacs-find-tag))
   :config
+  ;; Performance settings for Windows
+  (setq treemacs-file-event-delay      2000   ; file-watch polling interval ms
+        treemacs-silent-refresh        t
+        treemacs-silent-filewatch      t
+        treemacs-collapse-dirs         0       ; no single-child dir merging (extra stat calls)
+        treemacs-is-never-other-window nil)
+  (treemacs-follow-mode -1)           ; don't track current buffer in tree
+  (treemacs-filewatch-mode 1)         ; OS push events (ReadDirectoryChangesW), not polling — safe
+  (treemacs-git-mode 'deferred)       ; renders from cache immediately, git update is async
   (define-key treemacs-mode-map (kbd "<right>") #'treemacs-TAB-action)
   (define-key treemacs-mode-map (kbd "<left>")  #'treemacs-TAB-action)
 
@@ -727,14 +752,149 @@ Navigate through window configuration history with instant preview."
   :after (treemacs magit)
   :ensure t)
 
-;; Show current project in treemacs on open (like VS Code)
-(defun my/treemacs-show-current-project ()
-  "Automatically display only the current project when Treemacs opens."
-  (when (project-current)
-    (treemacs-display-current-project-exclusively)))
 
-(add-hook 'treemacs-post-buffer-init-hook #'my/treemacs-show-current-project)
-(setq treemacs-project-follow-mode 1)
+;; Narrow/widen treemacs to a single project within the current workspace.
+;; Mutates workspace in-place.  Writes a recovery file before narrowing so
+;; even a hard kill / crash is recoverable: on next startup the hook restores
+;; the workspace from the file, re-persists to disk, refreshes treemacs,
+;; then drops the file.
+(with-eval-after-load 'treemacs
+  (defvar my/treemacs--saved-projects nil
+    "Original project struct list saved before narrowing. nil = not narrowed.")
+
+  (defconst my/treemacs--recovery-file
+    (expand-file-name "treemacs-narrow-recovery.eld" user-emacs-directory)
+    "Written before narrowing; deleted after restore. Survives hard kills.")
+
+  (defun my/treemacs--write-recovery (ws-name projects)
+    "Persist WS-NAME and PROJECTS to the recovery file."
+    (with-temp-file my/treemacs--recovery-file
+      (print (list ws-name
+                   (mapcar (lambda (p)
+                             (cons (treemacs-project->name p)
+                                   (treemacs-canonical-path
+                                    (treemacs-project->path p))))
+                           projects))
+             (current-buffer))))
+
+  (defun my/treemacs--drop-recovery ()
+    "Delete the recovery file if it exists."
+    (when (file-exists-p my/treemacs--recovery-file)
+      (delete-file my/treemacs--recovery-file)))
+
+  (defun my/treemacs--set-workspace-projects (ws projects)
+    "Set WS projects slot to PROJECTS.
+Uses aset directly — setf on cl-defstruct accessors is unreliable in
+interpreted init.el code even in Emacs 30 (gv expander not always registered).
+Slot layout: [type-tag(0), name(1), projects(2)]."
+    (aset ws 2 projects))
+
+  (defun my/treemacs--restore-workspace-projects ()
+    "Restore saved projects in-place, persist to disk, drop recovery file."
+    (when my/treemacs--saved-projects
+      (let ((ws (treemacs-current-workspace)))
+        (my/treemacs--set-workspace-projects ws my/treemacs--saved-projects)
+        (setq my/treemacs--saved-projects nil)
+        (when-let (buf (treemacs-get-local-buffer))
+          (with-current-buffer buf (treemacs--consolidate-projects)))
+        (treemacs--persist)
+        (my/treemacs--drop-recovery)
+        (message "Treemacs: workspace restored"))))
+
+  (defun my/treemacs--startup-restore ()
+    "If recovery file exists, restore the workspace it describes.
+Called from treemacs-post-buffer-init-hook after a hard kill while narrowed."
+    (when (file-exists-p my/treemacs--recovery-file)
+      (condition-case err
+          (let* ((data (with-temp-buffer
+                         (insert-file-contents my/treemacs--recovery-file)
+                         (read (current-buffer))))
+                 (ws-name   (car data))
+                 (np-list   (cadr data))
+                 (ws        (treemacs--find-workspace-by-name ws-name)))
+            (if (not ws)
+                (progn (my/treemacs--drop-recovery)
+                       (message "Treemacs recovery: workspace \"%s\" not found, skipping"
+                                ws-name))
+              (my/treemacs--set-workspace-projects
+               ws
+               (mapcar (lambda (np)
+                         (treemacs-project->create!
+                          :name (car np)
+                          :path (cdr np)
+                          :path-status (treemacs--get-path-status (cdr np))))
+                       np-list))
+              (treemacs--persist)
+              (when-let (buf (treemacs-get-local-buffer))
+                (with-current-buffer buf (treemacs--consolidate-projects)))
+              (my/treemacs--drop-recovery)
+              (message "Treemacs: workspace \"%s\" restored from recovery file" ws-name)))
+        (error
+         (message "Treemacs recovery failed (%s), dropping file" err)
+         (my/treemacs--drop-recovery)))))
+
+  (defun my/treemacs-toggle-project-scope ()
+    "Toggle between full workspace and single-project view.
+Narrows the current workspace in-place (no workspace switching).
+Writes a recovery file first so a hard kill cannot corrupt workspaces.
+Prompts to pick a project; also offers the current buffer's project
+if it lives outside the workspace."
+    (interactive)
+    (if my/treemacs--saved-projects
+        (my/treemacs--restore-workspace-projects)
+      ;; Build candidate list: workspace projects + projects from frame's windows
+      (let* ((ws          (treemacs-current-workspace))
+             (ws-projects (treemacs-workspace->projects ws))
+             (ws-paths    (mapcar (lambda (p)
+                                    (treemacs-canonical-path (treemacs-project->path p)))
+                                  ws-projects))
+             ;; Collect unique project roots from all non-treemacs windows on current frame
+             (frame-roots (delete-dups
+                           (delq nil
+                                 (mapcar (lambda (w)
+                                           (unless (eq (buffer-local-value
+                                                        'major-mode (window-buffer w))
+                                                       'treemacs-mode)
+                                             (with-selected-window w
+                                               (treemacs--find-current-user-project))))
+                                         (window-list)))))
+             (candidates  (mapcar (lambda (p)
+                                    (cons (treemacs-project->name p)
+                                          (treemacs-canonical-path
+                                           (treemacs-project->path p))))
+                                  ws-projects)))
+        ;; Append frame-window roots not already in the workspace
+        (dolist (root frame-roots)
+          (let ((canon (treemacs-canonical-path root)))
+            (unless (member canon ws-paths)
+              (push (cons (format "[frame] %s" (treemacs--filename canon)) canon)
+                    candidates))))
+        (unless candidates (user-error "No projects found"))
+        (let* ((chosen (completing-read
+                        (format "Narrow [%s] to: " (treemacs-workspace->name ws))
+                        (mapcar #'car candidates) nil t))
+               (path (cdr (assoc chosen candidates))))
+          ;; Write recovery BEFORE mutating the workspace
+          (my/treemacs--write-recovery (treemacs-workspace->name ws) ws-projects)
+          (setq my/treemacs--saved-projects ws-projects)
+          (treemacs--show-single-project path (treemacs--filename path))
+          (message "Treemacs: narrowed to \"%s\"" chosen)))))
+
+  ;; Restore on graceful quit before treemacs writes its persist file
+  (add-hook 'kill-emacs-hook #'my/treemacs--restore-workspace-projects)
+
+  ;; Restore on startup if a recovery file was left by a hard kill
+  (add-hook 'treemacs-post-buffer-init-hook #'my/treemacs--startup-restore)
+
+  ;; Guard stale annotation timer (overlays detach after workspace mutation)
+  (advice-add 'treemacs--apply-annotations-deferred :before-while
+              (lambda (btn &rest _)
+                (and btn (overlayp btn) (overlay-buffer btn)))
+              '((name . my/treemacs-guard-annotation-timer)))
+
+  (define-key treemacs-mode-map (kbd "p") #'my/treemacs-toggle-project-scope))
+
+(global-set-key (kbd "C-c p") #'my/treemacs-toggle-project-scope)  ;; narrow/widen treemacs project scope
 
 ;; Total Commander integration in treemacs
 (with-eval-after-load 'treemacs
