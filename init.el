@@ -768,6 +768,29 @@ Navigate through window configuration history with instant preview."
   (advice-add 'treemacs-rightclick-menu :around #'treemacs-rightclick-menu--add-totalcmd))
 
 
+;;; Terminal
+;; NOTE: eat requires --with-modules + ConPTY (not available in scoop GNU binary).
+;; Switch to MSYS2 ucrt64 Emacs to enable eat + lazygit/fzf in-buffer.
+;; See EMACS-WINDOWS.md for instructions.
+;;;; TODO eat
+;; (use-package eat :ensure t)
+
+;; lazygit: open in external terminal at project root
+;; Prefers Windows Terminal (wt); falls back to a plain cmd window.
+;; Arrow key fix for ConEmu: Settings → Environment → add: set TERM=xterm-256color
+;;   or disable Settings → Features → "Inject ConEmuHk"
+(defun my/lazygit ()
+  "Open lazygit in an external terminal at current project root.
+Uses Windows Terminal (wt) if available, otherwise cmd."
+  (interactive)
+  (let ((root (or (when (project-current) (project-root (project-current)))
+                  default-directory)))
+    (if (executable-find "wt")
+        (start-process "lazygit" nil "wt" "-d" root "lazygit")
+      (let ((default-directory root))
+        (start-process "lazygit" nil "cmd" "/c" "start" "cmd" "/k" "lazygit")))))
+
+
 ;;; Notes & Org
 
 ;;; Calendar
