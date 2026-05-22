@@ -687,24 +687,45 @@ Navigate through window configuration history with instant preview."
   (define-key treemacs-mode-map (kbd "<right>") #'treemacs-TAB-action)
   (define-key treemacs-mode-map (kbd "<left>")  #'treemacs-TAB-action)
 
-  (defun my/treemacs-workspace-find-file ()
-    "Find file across all roots in current treemacs workspace."
-    (interactive)
+  (defun my/treemacs-workspace-find-file (&optional no-ignore)
+    "Find file across all roots in current treemacs workspace.
+With prefix arg (C-u), include gitignored files and vendor/node_modules.
+Uses fd if available (fast, respects .gitignore), otherwise falls back to
+directory-files-recursively with a skip-list for heavy dirs."
+    (interactive "P")
     (if-let ((workspace (treemacs-current-workspace)))
-        (let* ((projects (treemacs-workspace->projects workspace))
-               (root-paths (mapcar #'treemacs-project->path projects))
-               (all-files (apply #'append
-                                 (mapcar (lambda (root)
-                                           (directory-files-recursively root ".*" nil t))
-                                         root-paths)))
-               (files (seq-filter (lambda (file)
-                                    (let ((name (file-name-nondirectory file)))
-                                      (and (not (backup-file-name-p name))
-                                           (not (auto-save-file-name-p name))
-                                           (not (string-prefix-p ".#" name)))))
-                                  all-files)))
+        (let* ((projects  (treemacs-workspace->projects workspace))
+               (roots     (mapcar #'treemacs-project->path projects))
+               (fd-bin    (executable-find "fd"))
+               (skip-dirs '("node_modules" "vendor" ".git" ".svn" ".hg"
+                            "dist" "build" ".next" ".nuxt" "__pycache__"
+                            "target" "obj" "bin" "out" ".cache" ".parcel-cache"
+                            "coverage" ".turbo" ".angular"))
+               (dir-pred  (lambda (dir)
+                            (not (member (file-name-nondirectory dir) skip-dirs))))
+               (files
+                (apply #'append
+                       (mapcar (lambda (root)
+                                 (if fd-bin
+                                     (apply #'process-lines
+                                            fd-bin "--type" "f"
+                                            "--color" "never"
+                                            "--absolute-path"
+                                            (append (when no-ignore '("--no-ignore"))
+                                                    (list "." root)))
+                                   (seq-filter
+                                    (lambda (f)
+                                      (let ((n (file-name-nondirectory f)))
+                                        (and (not (backup-file-name-p n))
+                                             (not (auto-save-file-name-p n))
+                                             (not (string-prefix-p ".#" n)))))
+                                    (directory-files-recursively
+                                     root ".*" nil (if no-ignore t dir-pred)))))
+                               roots))))
           (if files
-              (find-file (completing-read "File: " files nil t))
+              (find-file (completing-read
+                          (if no-ignore "File (all): " "File: ")
+                          files nil t))
             (message "No files found in workspace")))
       (message "No treemacs workspace active")))
 
