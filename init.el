@@ -431,6 +431,25 @@ Navigate through window configuration history with instant preview."
 
 (global-set-key (kbd "C-c t") #'my/open-totalcmd-here)
 
+;; Copy buffer path: default = relative to project, C-u = full absolute path
+(defun my/copy-buffer-path (arg)
+  "Copy current buffer's file path to kill ring.
+Without prefix: relative to project root (or full path if no project).
+With C-u: full absolute path."
+  (interactive "P")
+  (if-let ((file (buffer-file-name)))
+      (let* ((full (expand-file-name file))
+             (path (if arg
+                       full
+                     (if-let ((proj (project-current)))
+                         (file-relative-name full (project-root proj))
+                       full))))
+        (kill-new path)
+        (message "Copied: %s" path))
+    (user-error "Buffer has no file")))
+
+(global-set-key (kbd "C-c p") #'my/copy-buffer-path)
+
 (defun my/open-conemu-here ()
   "Open ConEmu terminal in current buffer's directory."
   (interactive)
