@@ -1893,9 +1893,7 @@ If PROMPT-USER is non-nil, let user edit the command."
 PATH can be a file or directory."
   (interactive "Open with Total Commander: ")
   (let ((full-path (expand-file-name path)))
-    (if (file-directory-p full-path)
-        (start-process "totalcmd" nil "tc" full-path)
-      (start-process "totalcmd" nil "tc" (file-name-directory full-path)))))
+    (start-process "totalcmd" nil "tc" full-path)))
 
 (defun guit ()
   "Start preferred git GUI in project root."
