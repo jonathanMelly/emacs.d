@@ -1993,6 +1993,79 @@ allowing external processes to block until done."
       (message "Not in org-mode buffer"))))
 
 
+;;; Elpaca Manager — version columns
+
+(defvar my/elpaca-version-cache (make-hash-table :test 'eq)
+  "Cache: package-id → (current-ver upstream-ver commit-count).")
+
+(defun my/elpaca--git (repo &rest args)
+  "Run git in REPO with ARGS. Return trimmed output or nil on failure."
+  (let ((default-directory repo))
+    (with-temp-buffer
+      (when (= 0 (apply #'call-process "git" nil t nil args))
+        (string-trim (buffer-string))))))
+
+(defun my/elpaca--upstream-latest-tag (e)
+  "Return latest version tag merged into @{upstream} for E.
+Uses same regexp as `elpaca-latest-tag'."
+  (let* ((repo   (elpaca<-repo-dir e))
+         (recipe (elpaca<-recipe e))
+         (regexp (or (plist-get recipe :version-regexp) elpaca--tag-regexp))
+         (out    (my/elpaca--git repo "tag" "--sort=-creatordate" "--merged" "@{upstream}")))
+    (when out
+      (cl-loop for tag in (split-string out "\n" t)
+               when (string-match regexp tag)
+               return (or (match-string 1 tag) (match-string 0 tag))))))
+
+(defun my/elpaca-refresh-versions ()
+  "Populate version cache for all installed elpaca packages.
+Run after `elpaca-fetch-all'. Bound to C in elpaca-manager."
+  (interactive)
+  (clrhash my/elpaca-version-cache)
+  (dolist (item (elpaca--queued))
+    (when-let* ((e    (cdr item))
+                (repo (elpaca<-repo-dir e))
+                ((file-directory-p (expand-file-name ".git" repo))))
+      (puthash (car item)
+               (list (ignore-errors (or (elpaca--declared-version e) (elpaca-latest-tag e)))
+                     (ignore-errors (my/elpaca--upstream-latest-tag e))
+                     (my/elpaca--git repo "rev-list" "HEAD..@{upstream}" "--count"))
+               my/elpaca-version-cache)))
+  (when-let* ((buf (get-buffer elpaca-manager-buffer)))
+    (with-current-buffer buf (elpaca-ui-search-refresh)))
+  (message "elpaca: versions refreshed (%d packages)" (hash-table-count my/elpaca-version-cache)))
+
+(with-eval-after-load 'elpaca-manager
+
+  (define-advice elpaca-manager-mode (:after () my/add-version-columns)
+    "Add Ver. and New columns to elpaca-manager."
+    (setq tabulated-list-format
+          (vconcat tabulated-list-format [("Ver." 12 t) ("New" 18 nil)]))
+    (tabulated-list-init-header))
+
+  (define-advice elpaca-manager--entries (:filter-return (entries) my/add-version-data)
+    "Inject version data into each entry row."
+    (mapcar
+     (lambda (entry)
+       (let* ((id  (caar entry))
+              (inf (gethash id my/elpaca-version-cache))
+              (cur (or (nth 0 inf) ""))
+              (up  (or (nth 1 inf) ""))
+              (cnt (string-to-number (or (nth 2 inf) "0")))
+              (new (cond
+                    ((= cnt 0) "")
+                    ((and (not (string-empty-p up)) (not (equal cur up)))
+                     ;; tag différent = vrai bump de version
+                     (propertize (format "! %s (+%d)" up cnt) 'face 'error))
+                    (t
+                     ;; même tag, commits supplémentaires
+                     (propertize (format "(+%d)" cnt) 'face 'warning)))))
+         (list (car entry) (vconcat (cadr entry) (vector cur new)))))
+     entries))
+
+  ;; C = rafraîchir les versions (peuple les colonnes Ver. et New)
+  (define-key elpaca-ui-mode-map (kbd "C") #'my/elpaca-refresh-versions))
+
 ;;; Imenu
 ;; Make ;;; Section headers navigable via M-g i in init.el
 (add-hook 'emacs-lisp-mode-hook
