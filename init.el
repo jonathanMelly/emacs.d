@@ -986,7 +986,7 @@ Uses Windows Terminal (wt) if available, otherwise cmd."
   (let ((root (or (when (project-current) (project-root (project-current)))
                   default-directory)))
     (if (executable-find "wt")
-        (start-process "lazygit" nil "wt" "-d" root "lazygit")
+        (start-process "lazygit" nil "wt" "-F" "-d" root "lazygit")
       (let ((default-directory root))
         (start-process "lazygit" nil "cmd" "/c" "start" "cmd" "/k" "lazygit")))))
 
