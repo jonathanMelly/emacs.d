@@ -532,13 +532,14 @@ With C-u: full absolute path."
          ("M-g i"   . consult-imenu)
          ("M-g I"   . consult-imenu-multi)
          ("M-g w"   . consult-winner-history)
-         ;; M-s search bindings
+         ;; M-s search bindings  (lowercase = project, uppercase = workspace)
          ("M-s f" . consult-fd)
+         ("M-s F" . my/treemacs-workspace-find-file) ; workspace scope (also C-x t f)
          ("M-s c" . consult-locate)
          ("M-s g" . consult-grep)
          ("M-s G" . consult-git-grep)
          ("M-s r" . consult-ripgrep)
-         ("M-s R" . rg-menu)
+         ("M-s R" . rg-menu)                         ; transient: includes workspace via "w"
          ("M-s l" . consult-line)
          ("M-s L" . consult-line-multi)
          ("M-s k" . consult-keep-lines)
@@ -691,7 +692,7 @@ With C-u: full absolute path."
         ("C-x t t"   . treemacs)
         ("C-x t d"   . treemacs-select-directory)
         ("C-x t B"   . treemacs-bookmark)
-        ("C-x t f"   . my/treemacs-workspace-find-file)
+        ("C-x t f"   . my/treemacs-workspace-find-file) ; alias for M-s F
         ("C-x t M-t" . treemacs-find-tag))
   :config
   ;; Performance settings for Windows
