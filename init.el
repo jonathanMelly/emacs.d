@@ -947,7 +947,8 @@ if it lives outside the workspace."
 
   (define-key treemacs-mode-map (kbd "p") #'my/treemacs-toggle-project-scope))
 
-(global-set-key (kbd "C-c p") #'my/treemacs-toggle-project-scope)  ;; narrow/widen treemacs project scope
+;conflict with my/copy-buffer-path, use p on treemacs window instead..
+;(global-set-key (kbd "C-c p") #'my/treemacs-toggle-project-scope)  ;; narrow/widen treemacs project scope
 
 ;; Total Commander integration in treemacs
 (with-eval-after-load 'treemacs
