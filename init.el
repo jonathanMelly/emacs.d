@@ -808,6 +808,9 @@ directory-files-recursively with a skip-list for heavy dirs."
   (defvar my/treemacs--saved-projects nil
     "Original project struct list saved before narrowing. nil = not narrowed.")
 
+  (defvar my/treemacs--saved-workspace nil
+    "Workspace object captured at narrow time. Ensures restore targets the right workspace.")
+
   (defconst my/treemacs--recovery-file
     (expand-file-name "treemacs-narrow-recovery.eld" user-emacs-directory)
     "Written before narrowing; deleted after restore. Survives hard kills.")
@@ -838,9 +841,12 @@ Slot layout: [type-tag(0), name(1), projects(2)]."
   (defun my/treemacs--restore-workspace-projects ()
     "Restore saved projects in-place, persist to disk, drop recovery file."
     (when my/treemacs--saved-projects
-      (let ((ws (treemacs-current-workspace)))
+      ;; Use the workspace pinned at narrow time — treemacs-current-workspace may
+      ;; differ if the initial treemacs state hadn't fully settled when p was pressed.
+      (let ((ws (or my/treemacs--saved-workspace (treemacs-current-workspace))))
         (my/treemacs--set-workspace-projects ws my/treemacs--saved-projects)
-        (setq my/treemacs--saved-projects nil)
+        (setq my/treemacs--saved-projects nil
+              my/treemacs--saved-workspace nil)
         (when-let (buf (treemacs-get-local-buffer))
           (with-current-buffer buf (treemacs--consolidate-projects)))
         (treemacs--persist)
@@ -922,7 +928,8 @@ if it lives outside the workspace."
                (path (cdr (assoc chosen candidates))))
           ;; Write recovery BEFORE mutating the workspace
           (my/treemacs--write-recovery (treemacs-workspace->name ws) ws-projects)
-          (setq my/treemacs--saved-projects ws-projects)
+          (setq my/treemacs--saved-projects ws-projects
+                my/treemacs--saved-workspace ws)
           (treemacs--show-single-project path (treemacs--filename path))
           (message "Treemacs: narrowed to \"%s\"" chosen)))))
 
