@@ -1,4 +1,9 @@
 ;;; Bootstrap
+;; Clear git worktree env vars that may pollute child processes...
+(setenv "GIT_INDEX_FILE" nil)
+(setenv "GIT_DIR" nil)       ; also good to clear these two
+(setenv "GIT_WORK_TREE" nil)
+
 ;; Elpaca package manager — must come first in init.el
 (defvar elpaca-installer-version 0.11)
 (defvar elpaca-directory (expand-file-name "elpaca/" user-emacs-directory))
