@@ -455,18 +455,20 @@ With C-u: full absolute path."
 
 (global-set-key (kbd "C-c p") #'my/copy-buffer-path)
 
-(defun my/open-conemu-here ()
-  "Open ConEmu terminal in current buffer's directory."
+(defun my/open-terminal-here ()
+  "Open configured terminal in current buffer's directory."
   (interactive)
   (let ((dir (expand-file-name
               (if (buffer-file-name)
                   (file-name-directory (buffer-file-name))
                 default-directory))))
-    (start-process "conemu" nil "ConEmu64" "/dir" dir)))
+    (start-process "terminal" nil "console" "-Dir" dir)))
 
-(global-set-key (kbd "C-c x") #'my/open-conemu-here)  ;; ConEmu terminal here
+;; ConEmu terminal here
+(global-set-key (kbd "C-c x") #'my/open-terminal-here)
 
-(global-set-key (kbd "C-c z") #'my/lazygit)    ;; lazygit in external terminal
+;; lazygit in external terminal
+(global-set-key (kbd "C-c z") #'my/lazygit)
 
 
 ;;; Completion
@@ -805,26 +807,51 @@ directory-files-recursively with a skip-list for heavy dirs."
 ;; the workspace from the file, re-persists to disk, refreshes treemacs,
 ;; then drops the file.
 (with-eval-after-load 'treemacs
-  (defvar my/treemacs--saved-projects nil
-    "Original project struct list saved before narrowing. nil = not narrowed.")
+  ;; Per-frame narrow state stored as frame parameters:
+  ;;   my/treemacs--saved-projects  — original project list (nil = not narrowed)
+  ;;   my/treemacs--saved-workspace — workspace object at narrow time
+  ;;   my/treemacs--saved-ws-name   — original workspace name
 
-  (defvar my/treemacs--saved-workspace nil
-    "Workspace object captured at narrow time. Ensures restore targets the right workspace.")
+  (defun my/treemacs--frame-narrowed-p (&optional frame)
+    "Return non-nil if FRAME (default: selected) is in narrowed mode."
+    (frame-parameter (or frame (selected-frame)) 'my/treemacs--saved-projects))
+
+  (defun my/treemacs--frame-set-narrow-state (projects workspace ws-name &optional frame)
+    "Store or clear narrow state on FRAME (default: selected)."
+    (let ((f (or frame (selected-frame))))
+      (set-frame-parameter f 'my/treemacs--saved-projects projects)
+      (set-frame-parameter f 'my/treemacs--saved-workspace workspace)
+      (set-frame-parameter f 'my/treemacs--saved-ws-name   ws-name)))
 
   (defconst my/treemacs--recovery-file
     (expand-file-name "treemacs-narrow-recovery.eld" user-emacs-directory)
     "Written before narrowing; deleted after restore. Survives hard kills.")
 
-  (defun my/treemacs--write-recovery (ws-name projects)
-    "Persist WS-NAME and PROJECTS to the recovery file."
-    (with-temp-file my/treemacs--recovery-file
-      (print (list ws-name
-                   (mapcar (lambda (p)
-                             (cons (treemacs-project->name p)
-                                   (treemacs-canonical-path
-                                    (treemacs-project->path p))))
-                           projects))
-             (current-buffer))))
+  (defun my/treemacs--write-recovery ()
+    "Persist all currently-narrowed frames to the recovery file.
+Each entry is (ws-name project-alist narrowed-name).  Multiple frames may
+share the same workspace; entries are deduplicated by ws-name (first wins).
+On crash, startup restore iterates the list and restores each workspace by name."
+    (let ((seen   (make-hash-table :test #'equal))
+          entries)
+      (dolist (f (frame-list))
+        (let ((projs   (frame-parameter f 'my/treemacs--saved-projects))
+              (ws      (frame-parameter f 'my/treemacs--saved-workspace))
+              (ws-name (frame-parameter f 'my/treemacs--saved-ws-name)))
+          (when (and projs ws-name (not (gethash ws-name seen)))
+            (puthash ws-name t seen)
+            (push (list ws-name
+                        (mapcar (lambda (p)
+                                  (cons (treemacs-project->name p)
+                                        (treemacs-canonical-path
+                                         (treemacs-project->path p))))
+                                projs)
+                        (when ws (treemacs-workspace->name ws)))
+                  entries))))
+      (if entries
+          (with-temp-file my/treemacs--recovery-file
+            (print (nreverse entries) (current-buffer)))
+        (my/treemacs--drop-recovery))))
 
   (defun my/treemacs--drop-recovery ()
     "Delete the recovery file if it exists."
@@ -838,49 +865,73 @@ interpreted init.el code even in Emacs 30 (gv expander not always registered).
 Slot layout: [type-tag(0), name(1), projects(2)]."
     (aset ws 2 projects))
 
-  (defun my/treemacs--restore-workspace-projects ()
-    "Restore saved projects in-place, persist to disk, drop recovery file."
-    (when my/treemacs--saved-projects
-      ;; Use the workspace pinned at narrow time — treemacs-current-workspace may
-      ;; differ if the initial treemacs state hadn't fully settled when p was pressed.
-      (let ((ws (or my/treemacs--saved-workspace (treemacs-current-workspace))))
-        (my/treemacs--set-workspace-projects ws my/treemacs--saved-projects)
-        (setq my/treemacs--saved-projects nil
-              my/treemacs--saved-workspace nil)
-        (when-let (buf (treemacs-get-local-buffer))
-          (with-current-buffer buf (treemacs--consolidate-projects)))
-        (treemacs--persist)
-        (my/treemacs--drop-recovery)
-        (message "Treemacs: workspace restored"))))
+  (defun my/treemacs--rename-workspace (ws new-name)
+    "Rename WS to NEW-NAME via `treemacs-do-rename-workspace'.
+Signals an error if treemacs rejects the name."
+    (pcase (treemacs-do-rename-workspace ws new-name)
+      (`(invalid-name ,name)
+       (error "Treemacs: invalid workspace name \"%s\"" name))
+      (`(success ,_ ,_) nil)))
+
+  (defun my/treemacs--restore-workspace-projects (&optional frame)
+    "Restore saved projects for FRAME (default: selected frame).
+Each frame tracks its own narrow state via frame parameters."
+    (let* ((f            (or frame (selected-frame)))
+           (saved-projs  (frame-parameter f 'my/treemacs--saved-projects))
+           (saved-ws     (frame-parameter f 'my/treemacs--saved-workspace))
+           (saved-name   (frame-parameter f 'my/treemacs--saved-ws-name)))
+      (when saved-projs
+        ;; Use the workspace pinned at narrow time — treemacs-current-workspace may
+        ;; differ if the initial treemacs state hadn't fully settled when p was pressed.
+        (let ((ws (or saved-ws (with-selected-frame f (treemacs-current-workspace)))))
+          (my/treemacs--set-workspace-projects ws saved-projs)
+          (when saved-name
+            (my/treemacs--rename-workspace ws saved-name))
+          (my/treemacs--frame-set-narrow-state nil nil nil f)
+          (with-selected-frame f
+            (when-let (buf (treemacs-get-local-buffer))
+              (with-current-buffer buf (treemacs--consolidate-projects))))
+          (treemacs--persist)
+          ;; Update recovery file: removes this frame's entry (drops file if now empty)
+          (my/treemacs--write-recovery)
+          (message "Treemacs: workspace restored")))))
 
   (defun my/treemacs--startup-restore ()
-    "If recovery file exists, restore the workspace it describes.
-Called from treemacs-post-buffer-init-hook after a hard kill while narrowed."
+    "If recovery file exists, restore all workspaces it describes.
+Called from treemacs-post-buffer-init-hook after a hard kill while narrowed.
+The recovery file stores a list of (ws-name project-alist narrowed-name).
+For each entry, find the workspace by name (falling back to narrowed-name
+if Emacs was killed while narrowed) and restore its full project list."
     (when (file-exists-p my/treemacs--recovery-file)
       (condition-case err
-          (let* ((data (with-temp-buffer
-                         (insert-file-contents my/treemacs--recovery-file)
-                         (read (current-buffer))))
-                 (ws-name   (car data))
-                 (np-list   (cadr data))
-                 (ws        (treemacs--find-workspace-by-name ws-name)))
-            (if (not ws)
-                (progn (my/treemacs--drop-recovery)
-                       (message "Treemacs recovery: workspace \"%s\" not found, skipping"
-                                ws-name))
-              (my/treemacs--set-workspace-projects
-               ws
-               (mapcar (lambda (np)
-                         (treemacs-project->create!
-                          :name (car np)
-                          :path (cdr np)
-                          :path-status (treemacs--get-path-status (cdr np))))
-                       np-list))
-              (treemacs--persist)
-              (when-let (buf (treemacs-get-local-buffer))
-                (with-current-buffer buf (treemacs--consolidate-projects)))
-              (my/treemacs--drop-recovery)
-              (message "Treemacs: workspace \"%s\" restored from recovery file" ws-name)))
+          (let ((entries (with-temp-buffer
+                           (insert-file-contents my/treemacs--recovery-file)
+                           (read (current-buffer)))))
+            (dolist (data entries)
+              (let* ((ws-name       (car data))
+                     (np-list       (cadr data))
+                     (narrowed-name (caddr data))
+                     (ws            (or (treemacs--find-workspace-by-name ws-name)
+                                        (and narrowed-name
+                                             (treemacs--find-workspace-by-name narrowed-name)))))
+                (if (not ws)
+                    (message "Treemacs recovery: workspace \"%s\" not found, skipping" ws-name)
+                  (my/treemacs--set-workspace-projects
+                   ws
+                   (mapcar (lambda (np)
+                             (treemacs-project->create!
+                              :name (car np)
+                              :path (cdr np)
+                              :path-status (treemacs--get-path-status (cdr np))))
+                           np-list))
+                  (when (and narrowed-name
+                             (string= (treemacs-workspace->name ws) narrowed-name))
+                    (treemacs-do-rename-workspace ws ws-name))
+                  (message "Treemacs: workspace \"%s\" restored from recovery file" ws-name))))
+            (treemacs--persist)
+            (when-let (buf (treemacs-get-local-buffer))
+              (with-current-buffer buf (treemacs--consolidate-projects)))
+            (my/treemacs--drop-recovery))
         (error
          (message "Treemacs recovery failed (%s), dropping file" err)
          (my/treemacs--drop-recovery)))))
@@ -892,7 +943,7 @@ Writes a recovery file first so a hard kill cannot corrupt workspaces.
 Prompts to pick a project; also offers the current buffer's project
 if it lives outside the workspace."
     (interactive)
-    (if my/treemacs--saved-projects
+    (if (my/treemacs--frame-narrowed-p)
         (my/treemacs--restore-workspace-projects)
       ;; Build candidate list: workspace projects + projects from frame's windows
       (let* ((ws          (treemacs-current-workspace))
@@ -922,19 +973,29 @@ if it lives outside the workspace."
               (push (cons (format "[frame] %s" (treemacs--filename canon)) canon)
                     candidates))))
         (unless candidates (user-error "No projects found"))
-        (let* ((chosen (completing-read
-                        (format "Narrow [%s] to: " (treemacs-workspace->name ws))
-                        (mapcar #'car candidates) nil t))
-               (path (cdr (assoc chosen candidates))))
-          ;; Write recovery BEFORE mutating the workspace
-          (my/treemacs--write-recovery (treemacs-workspace->name ws) ws-projects)
-          (setq my/treemacs--saved-projects ws-projects
-                my/treemacs--saved-workspace ws)
+        (let* ((orig-name (treemacs-workspace->name ws))
+               (chosen    (completing-read
+                           (format "Narrow [%s] to: " orig-name)
+                           (mapcar #'car candidates) nil t))
+               (path         (cdr (assoc chosen candidates)))
+               (narrowed-name (format "project:%s" chosen)))
+          ;; Store state on this frame FIRST so write-recovery can include it
+          (my/treemacs--frame-set-narrow-state ws-projects ws orig-name)
+          ;; Write recovery BEFORE mutating the workspace (narrowed-name not set yet,
+          ;; so startup restore will find it under orig-name)
+          (my/treemacs--write-recovery)
           (treemacs--show-single-project path (treemacs--filename path))
+          ;; Rename workspace so the user can see they are in narrowed mode
+          (my/treemacs--rename-workspace ws narrowed-name)
+          ;; Rewrite so the recovery entry now carries narrowed-name for hard-kill lookup
+          (my/treemacs--write-recovery)
           (message "Treemacs: narrowed to \"%s\"" chosen)))))
 
-  ;; Restore on graceful quit before treemacs writes its persist file
-  (add-hook 'kill-emacs-hook #'my/treemacs--restore-workspace-projects)
+  ;; Restore ALL narrowed frames on graceful quit before treemacs writes its persist file
+  (defun my/treemacs--restore-all-frames ()
+    (dolist (f (frame-list))
+      (my/treemacs--restore-workspace-projects f)))
+  (add-hook 'kill-emacs-hook #'my/treemacs--restore-all-frames)
 
   ;; Restore on startup if a recovery file was left by a hard kill
   (add-hook 'treemacs-post-buffer-init-hook #'my/treemacs--startup-restore)
