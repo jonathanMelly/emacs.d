@@ -1890,8 +1890,28 @@ Always adds open buffers and recentf history."
 ;;; Project
 (use-package project
   :config
-  ;; Detect project roots by marker files when no VCS is found
+  ;; Detect project roots by marker files when no VCS is found.
+  ;; Cached per directory: mood-line's project segment calls project-current
+  ;; on every mode-line redisplay, and an uncached lookup walks ~30 markers
+  ;; up the whole tree (some with directory-files) = 60-90ms per redisplay
+  ;; outside a VC repo (measured with the profiler; made frame animations
+  ;; and typing stutter).
+  (defvar my/project-markers-cache (make-hash-table :test #'equal)
+    "DIR -> (TIME . RESULT) cache for `project-find-by-markers'.")
+  (defvar my/project-markers-cache-ttl 10
+    "Seconds a cached `project-find-by-markers' result stays valid.")
+
   (defun project-find-by-markers (dir)
+    "Cached `project-find-by-markers--uncached', see `my/project-markers-cache'."
+    (let* ((key (expand-file-name dir))
+           (hit (gethash key my/project-markers-cache)))
+      (if (and hit (< (- (float-time) (car hit)) my/project-markers-cache-ttl))
+          (cdr hit)
+        (let ((res (project-find-by-markers--uncached dir)))
+          (puthash key (cons (float-time) res) my/project-markers-cache)
+          res))))
+
+  (defun project-find-by-markers--uncached (dir)
     "Find project root by looking for marker files.
 Only activates if no VC project (.git/.hg/.svn) is already detected."
     (unless (or (locate-dominating-file dir ".git")
