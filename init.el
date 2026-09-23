@@ -1718,8 +1718,22 @@ Always adds open buffers and recentf history."
   :bind (:map php-mode-map
               ("C-." . nil)))  ;; Unbind php-show-arglist
 
-;;; Web (blade templates, HTML)
+;;; Web (HTML, JS — no LSP)
 (use-package web-mode :ensure t)
+
+;;; Blade templates (web-mode + intelephense)
+;; Derived mode so intelephense is scoped to blade files only,
+;; leaving plain web-mode (HTML/JS) without LSP.
+(define-derived-mode blade-mode web-mode "Blade"
+  "Major mode for Laravel Blade templates (web-mode + intelephense).")
+
+(add-to-list 'auto-mode-alist '("\\.blade\\.php\\'" . blade-mode))
+
+(add-hook 'blade-mode-hook (lambda () (eglot-ensure) (flymake-mode 1)))
+
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs
+               '(blade-mode . ("intelephense" "--stdio"))))
 
 ;;; C#
 (use-package csharp-mode
