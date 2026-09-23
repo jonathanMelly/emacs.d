@@ -1133,16 +1133,25 @@ Uses Windows Terminal (wt) if available, otherwise cmd."
   (setq org-download-file-format-function 'org-download-file-format-default))
 
 ;;; Org Capture
+(defun my/coaching-dir ()
+  "Coaching folder in OneDrive, resolved from env to avoid hardcoded user paths."
+  (expand-file-name "02-jmy/coaching/"
+                    (or (getenv "OneDriveCommercial") (getenv "OneDrive")
+                        (expand-file-name "OneDrive" "~"))))
+
+(defun my/coaching-template ()
+  (expand-file-name "coaching-etml-template.org" (my/coaching-dir)))
+
 (defun my/coaching-file ()
   (setq my/coaching-student (read-string "Élève: "))
-  (format "c:/Users/jonmelly/OneDrive - Education Vaud/02-jmy/coaching/coaching-%s.org" my/coaching-student))
+  (expand-file-name (format "coaching-%s.org" my/coaching-student) (my/coaching-dir)))
 
 (setq org-capture-templates
       '(("t" "Todo" entry (file "~/org/inbox.org")
          "* TODO %^{Title}\nSCHEDULED: %^{Scheduled}t\n%i%?")
         ("c" "Coaching ETML" plain
          (file my/coaching-file)
-         (file "c:/Users/jonmelly/OneDrive - Education Vaud/02-jmy/coaching/coaching-etml-template.org")
+         (file my/coaching-template)
          :no-save t
          :jump-to-captured t
          :hook (org-fold-hide-drawer-all flyspell-mode)
