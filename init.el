@@ -477,13 +477,14 @@ With C-u: full absolute path."
 (defun my/open-terminal-here ()
   "Open configured terminal in current buffer's directory."
   (interactive)
-  (let ((dir (expand-file-name
-              (if (buffer-file-name)
-                  (file-name-directory (buffer-file-name))
-                default-directory))))
-    (start-process "terminal" nil "console" "-Dir" dir)))
+  (let* ((dir (expand-file-name
+               (if (buffer-file-name)
+                   (file-name-directory (buffer-file-name))
+                 default-directory)))
+         (default-directory dir))
+    (start-process "terminal" nil "console")))
 
-;; ConEmu terminal here
+;; Windows Terminal (quake window) here
 (global-set-key (kbd "C-c x") #'my/open-terminal-here)
 
 ;; lazygit in external terminal
@@ -1440,6 +1441,9 @@ Uses Windows Terminal (wt) if available, otherwise cmd."
   (add-to-list 'auto-mode-alist '("\\.json\\'" . json-ts-mode))
   (add-to-list 'auto-mode-alist '("\\.ya?ml\\'" . yaml-ts-mode)))
 
+;;; .env / dotenv
+(use-package dotenv-mode :ensure t)
+
 ;;; JSON
 ;; json-mode as fallback when tree-sitter is unavailable
 (use-package json-mode
@@ -2045,13 +2049,106 @@ PATH can be a file or directory."
                           default-directory)))
     (start-process "sublime-merge" nil "vcs.cmd" project-root)))
 
-(defun my/emacs-frame (file-or-command &optional frame-name create-new-frame wait)
+(defvar my/frame-reveal-duration 0.5
+  "Seconds for the reveal of a newly shown frame; 0 disables it.")
+(defvar my/frame-reveal-rise 40
+  "Pixels below its final place a newly shown frame starts from.")
+(defvar my/frame-reveal-bounce 3
+  "Half-oscillations of the settling bob (1 = no overshoot, 3 = one bob).")
+(defvar my/frame-reveal-damping 6
+  "How fast the bob dies out; higher = stiffer, less liquid.")
+(defvar my/frame-reveal-fade 0.6
+  "Fraction of the duration spent fading in.")
+
+;; A GC here costs ~80ms (big heap, default threshold): long enough to show
+;; as a hitch mid-animation, so GC is deferred while any reveal runs.
+(defvar my/frame-reveal--running 0)
+(defvar my/frame-reveal--saved-gc nil)
+
+(defun my/frame-reveal--gc-hold (on)
+  "Defer GC while reveals run (ON non-nil = one more running, nil = one less)."
+  (if on
+      (progn
+        (when (= my/frame-reveal--running 0)
+          (setq my/frame-reveal--saved-gc gc-cons-threshold
+                gc-cons-threshold (* 256 1024 1024)))
+        (setq my/frame-reveal--running (1+ my/frame-reveal--running)))
+    (setq my/frame-reveal--running (max 0 (1- my/frame-reveal--running)))
+    (when (and (= my/frame-reveal--running 0) my/frame-reveal--saved-gc)
+      (setq gc-cons-threshold my/frame-reveal--saved-gc
+            my/frame-reveal--saved-gc nil))))
+
+(defun my/frame-reveal--tick (state)
+  "Advance a `my/frame-reveal' animation.
+STATE is [FRAME X Y ORIG-ALPHA START], START set on the first tick (this
+file is not lexical-binding, so state travels as a vector, no closures)."
+  (let ((frame (aref state 0)))
+    (if (not (frame-live-p frame))
+        (my/frame-reveal--gc-hold nil)
+      ;; Clock starts at the first tick, not at the reveal call (find-file
+      ;; runs in between), and only after the frame's first paint, forced
+      ;; here while still invisible: it costs ~130ms and would otherwise
+      ;; swallow the whole rise.
+      (unless (aref state 4)
+        (redisplay t)
+        (aset state 4 (float-time)))
+      (let* ((p (min 1.0 (/ (- (float-time) (aref state 4)) my/frame-reveal-duration)))
+             (f (min 1.0 (/ p my/frame-reveal-fade)))
+             ;; damped spring: starts RISE px below, overshoots, settles
+             (offset (* my/frame-reveal-rise
+                        (exp (- (* my/frame-reveal-damping p)))
+                        (cos (* float-pi my/frame-reveal-bounce p)))))
+        (if (< p 1.0)
+            (progn
+              (set-frame-position frame (aref state 1) (+ (aref state 2) (round offset)))
+              (let ((frame-alpha-lower-limit 0)) ; see `my/frame-reveal'
+                (set-frame-parameter frame 'alpha (round (* 100 (- 1 (expt (- 1 f) 3))))))
+              ;; one-shot, re-armed each tick: a late tick is simply late,
+              ;; no burst of catch-up repeats like a repeating timer. 8ms
+              ;; asked ~ one tick per Windows clock slice (~15ms) in practice.
+              (run-with-timer 0.008 nil #'my/frame-reveal--tick state))
+          (set-frame-position frame (aref state 1) (aref state 2))
+          (set-frame-parameter frame 'alpha (aref state 3))
+          (my/frame-reveal--gc-hold nil))))))
+
+(defun my/frame-reveal (frame)
+  "Show FRAME surfacing like from water: it fades in while rising,
+overshoots slightly and settles with a damped bob.
+Already-visible frames are just shown. Progress is time-based, so a busy
+Emacs skips frames instead of stretching the animation."
+  (if (or (frame-visible-p frame) (<= my/frame-reveal-duration 0))
+      (make-frame-visible frame)
+    (let* ((pos (frame-position frame))
+           (state (vector frame (car pos) (cdr pos)
+                          (frame-parameter frame 'alpha) nil)))
+      ;; frame-alpha-lower-limit (default 20) silently raises alpha 0 to
+      ;; 20% opacity: the frame then shows as a pale white window during
+      ;; its first paint. Measured with GetLayeredWindowAttributes: 51/255.
+      (let ((frame-alpha-lower-limit 0))
+        (set-frame-parameter frame 'alpha 0))
+      (set-frame-position frame (car pos) (+ (cdr pos) my/frame-reveal-rise))
+      (make-frame-visible frame)
+      (my/frame-reveal--gc-hold t)
+      (run-with-timer 0 nil #'my/frame-reveal--tick state))))
+
+(defun my/emacs-frame(file-or-command &optional frame-name create-new-frame wait)
   "Open FILE-OR-COMMAND in a frame named FRAME-NAME, reuse if exists.
 Focus is forced aggressively for Windows compatibility.
 If FILE-OR-COMMAND starts with '(', evaluate it as an Emacs command.
 WAIT, if non-nil, is a path to a sentinel file deleted when frame closes,
-allowing external processes to block until done."
-  (let* ((frame (when frame-name
+allowing external processes to block until done.
+
+Callers now invoke emacsclient with -c -F \\='((visibility . nil)), forcing
+the window-system path explicitly instead of letting emacsclient
+auto-detect it client-side (that auto-detection failed intermittently
+after sleep/resume with a \"no tty\" error, even with other frames
+already open). -c always hands this connection a fresh invisible frame
+\(tagged with the `client' frame parameter); ENTRY-FRAME below is that
+frame, adopted below instead of orphaned via a separate `make-frame'
+call. NOTE: this assumes invocation via emacsclient -c — calling this
+interactively would treat your current frame as that throwaway."
+  (let* ((entry-frame (selected-frame))
+         (frame (when frame-name
                   (seq-find
                    (lambda (f) (string= (frame-parameter f 'name) frame-name))
                    (frame-list)))))
@@ -2071,7 +2168,15 @@ allowing external processes to block until done."
               (when frame-name
                 (set-frame-parameter f 'name frame-name))
               f))
+           ;; -c already gave us a fresh (invisible) frame for this
+           ;; connection; adopt it instead of make-frame-ing a second one
+           ;; and leaving this one behind as an orphaned blank frame.
+           ((frame-parameter entry-frame 'client)
+            (when frame-name
+              (set-frame-parameter entry-frame 'name frame-name))
+            entry-frame)
            (t (make-frame (when frame-name `((name . ,frame-name)))))))
+    (my/frame-reveal frame)
     (raise-frame frame)
     (if (fboundp 'w32-focus-frame)
         (w32-focus-frame frame)
