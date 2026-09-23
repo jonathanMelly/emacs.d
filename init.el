@@ -1422,7 +1422,7 @@ Uses Windows Terminal (wt) if available, otherwise cmd."
           (python     "https://github.com/tree-sitter/tree-sitter-python")
           (go         "https://github.com/tree-sitter/tree-sitter-go" "v0.23.3")
           (javascript "https://github.com/tree-sitter/tree-sitter-javascript")
-          (typescript "https://github.com/tree-sitter/tree-sitter-typescript")
+          (typescript "https://github.com/tree-sitter/tree-sitter-typescript" nil "typescript")
           (c          "https://github.com/tree-sitter/tree-sitter-c")
           (cpp        "https://github.com/tree-sitter/tree-sitter-cpp")
           (java       "https://github.com/tree-sitter/tree-sitter-java")
@@ -1450,11 +1450,23 @@ Uses Windows Terminal (wt) if available, otherwise cmd."
 (when (fboundp 'json-ts-mode)
   (add-hook 'json-ts-mode-hook #'eglot-ensure))
 
+; linked to C:\ws\apps\scoop\persist\emacs\.emacs.d-jmy-beta1\win32-install-deps-lsp.cmd
 (with-eval-after-load 'eglot
   (add-to-list 'eglot-server-programs
                '(json-mode   . ("vscode-json-languageserver" "--stdio")))
   (add-to-list 'eglot-server-programs
                '(json-ts-mode . ("vscode-json-languageserver" "--stdio")))
+
+
+  ;; Ensure 'typescript-language-server' is in your system PATH
+  (add-to-list 'eglot-server-programs
+               '(typescript-ts-mode . ("typescript-language-server" "--stdio")))
+  (add-to-list 'eglot-server-programs
+               '(tsx-ts-mode . ("typescript-language-server" "--stdio")))
+
+  (add-to-list 'eglot-server-programs
+               '(yaml-ts-mode . ("yaml-language-server" "--stdio")))
+  
   (setq-default eglot-workspace-configuration
                 '(:json (:schemas [] :validate (:enable t)))))
 
