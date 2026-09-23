@@ -200,6 +200,12 @@
 
 
 ;;; UI
+;; neomacs's load-theme doesn't rebind load-path to custom-theme-load-path
+;; while loading a theme file (unlike stock GNU Emacs), so the modus themes'
+;; internal (require 'modus-themes) fails to find the sibling file in
+;; etc/themes/. Add it to load-path ourselves as a workaround.
+(when (boundp 'invocation-directory)
+  (add-to-list 'load-path (expand-file-name "etc/themes" invocation-directory)))
 (load-theme 'modus-vivendi-tritanopia t)
 
 ;; Hack font as default
@@ -266,6 +272,19 @@
   :ensure t
   :config
   (global-anzu-mode 1))
+
+;; neomacs on Windows: select-frame-set-input-focus doesn't reliably raise
+;; OS input focus to the target frame (same issue worked around below in
+;; my/emacs-frame). Advise it globally so other-frame (C-x 5 o), C-x f
+;; (my/consult-frame), consult-buffer-other-frame, etc. all grab focus.
+(when (eq system-type 'windows-nt)
+  (advice-add 'select-frame-set-input-focus :around
+              (lambda (orig frame &rest args)
+                (raise-frame frame)
+                (if (fboundp 'w32-focus-frame)
+                    (w32-focus-frame frame)
+                  (apply orig frame args))
+                (select-frame frame))))
 
 
 ;;; Frames & Windows
