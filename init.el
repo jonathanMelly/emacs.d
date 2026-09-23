@@ -610,7 +610,7 @@ With C-u: full absolute path."
   (add-to-list 'consult-buffer-sources 'consult--source-modified-buffer)
   ;; ripgrep args (rg sometimes crashes/blocks on Windows without these)
   (setq consult-ripgrep-args
-        "rg -. --null --line-buffered --color=never --max-columns=1000 --path-separator / --smart-case --no-heading --line-number -M 500")
+        "rg -. --no-ignore-files --null --line-buffered --color=never --max-columns=1000 --path-separator / --smart-case --no-heading --line-number -M 500")
   :hook (completion-list-mode . consult-preview-at-point-mode))
 
 ;; Orderless: space-separated pattern matching
@@ -682,7 +682,7 @@ With C-u: full absolute path."
   (consult-denote-mode 1))
 
 
-;;; Search
+;;; Search / find
 ;; ripgrep integration with custom type aliases and treemacs workspace support
 (use-package rg :ensure t
   :config
@@ -698,6 +698,8 @@ With C-u: full absolute path."
   ;; Use ripgrep for xref searches
   (setq xref-search-program 'ripgrep))
 
+(setq consult-fd-args
+      '("fd" "--type" "f" "--no-ignore" "--hidden" "--color" "never"))
 
 ;;; Treemacs
 ;; Refresh treemacs VC state when checking in files
