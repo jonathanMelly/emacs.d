@@ -88,6 +88,17 @@
 
 
 ;;; Git
+;; Git\cmd\git.exe is a wrapper that starts a second git.exe: every git
+;; call from vc/Magit pays two process creations instead of one. Process
+;; creation is the dominant cost on Windows (measured 2026-09: ~60ms each;
+;; it was ~300ms while the Impero client injected ImperoInj64.dll into
+;; every process, until its services were disabled on this PC).
+;; scoop's "current" junction survives git updates (no version in path).
+(defvar my/git-exe "c:/ws/apps/scoop/apps/git/current/mingw64/bin/git.exe"
+  "Real git binary, bypassing the cmd\\git.exe wrapper.")
+(when (file-executable-p my/git-exe)
+  (setq vc-git-program my/git-exe))
+
 ;; Load transient early — magit requires a newer version than bundled
 (use-package transient :ensure (:wait t))
 (use-package with-editor :ensure t)
@@ -97,8 +108,24 @@
   :after with-editor
   :config
   (setq magit-define-global-key-bindings "recommended")
-  ;; Bypass the Git Bash wrapper executable entirely
-  (setq magit-git-executable "c:\\ws\\apps\\scoop\\apps\\git\\2.47.1.2\\mingw64\\bin\\git.exe")
+  ;; Bypass the Git Bash wrapper executable entirely (see my/git-exe above)
+  (when (file-executable-p my/git-exe)
+    (setq magit-git-executable my/git-exe))
+
+  ;; One Magit refresh cache for the whole status command: Magit's own
+  ;; per-refresh cache didn't cover setup, which ran the same
+  ;; `rev-parse --show-toplevel' 4 times (status: 13 git calls -> 10).
+  ;; Same answers, only duplicates removed. `magit--refresh-cache' is
+  ;; internal: if Magit renames it, this binds an unused variable and
+  ;; silently does nothing, it cannot break anything.
+  ;; (Other tweaks tried 2026-09 were dropped once process creation got
+  ;; cheap: stash via .git/logs/refs/stash breaks with reftable, gitdir/
+  ;; bare caches could go stale, skipping update-index / reading the
+  ;; untracked setting diverged from Magit, for ~0.1-0.2s total.)
+  (defun my/magit-share-refresh-cache (orig &rest args)
+    (let ((magit--refresh-cache (or magit--refresh-cache (list (cons 0 0)))))
+      (apply orig args)))
+  (advice-add 'magit-status-setup-buffer :around #'my/magit-share-refresh-cache)
 
 
   ;; Get the default full hook list from magit's standard-value
@@ -1900,6 +1927,99 @@ Always adds open buffers and recentf history."
 ;; (desktop-save-mode 1)  ;; uncomment to auto-save/restore sessions
 
 
+;;; Performance (measured 2026-09, see also early-init.el and ;;; Git)
+;; Redisplay: skip fontifying while keys are held / auto-repeat, and scroll
+;; without fontifying the text scrolled past (it catches up after).
+(setq redisplay-skip-fontification-on-input t
+      fast-but-imprecise-scrolling t)
+;; Left-to-right text only: redisplay skips the bidi paragraph-direction
+;; scan and bracket-pair algorithm. Cost: Arabic/Hebrew would render wrong.
+(setq-default bidi-paragraph-direction 'left-to-right)
+(setq bidi-inhibit-bpa t)
+;; Read subprocess output in 1MB chunks instead of 64KB: large language
+;; server replies (completion, diagnostics) arrive in fewer passes (eglot's
+;; own recommendation).
+(setq read-process-output-max (* 1024 1024))
+
+;; VC state after the frame shows. `vc-refresh-state' in `find-file-hook'
+;; runs 4 git processes: ~0.35s of every file open inside a repo (was
+;; ~0.9s with Impero injecting, see ;;; Git). Deferred to 1s of idle: the
+;; file shows at once (~40ms), the branch/state appears in the mode line
+;; a moment later (mood-line advises `vc-refresh-state', so it follows).
+;; 1s > the 0.5s frame reveal, else the git calls would freeze it.
+(defun my/vc-refresh-buffer (buf)
+  (when (buffer-live-p buf)
+    (with-current-buffer buf (vc-refresh-state))))
+(defun my/vc-refresh-deferred ()
+  (run-with-idle-timer 1 nil #'my/vc-refresh-buffer (current-buffer)))
+(remove-hook 'find-file-hook #'vc-refresh-state)
+(add-hook 'find-file-hook #'my/vc-refresh-deferred)
+
+;;; File watches (w32notify) across standby/resume
+;; After resume, Windows may cancel pending directory watches (esp. OneDrive
+;; or network folders): the w32notify thread dies, and if no `stopped'
+;; event gets through the dead watch stays registered. They pile up over
+;; several resumes until new watches (eglot, treemacs) fail with
+;; "Cannot watch file ...". Failures are logged to find the real culprit,
+;; and dead watches are swept when a resume is detected.
+(require 'filenotify)
+
+(defvar my/filewatch-log (expand-file-name "filewatch-errors.log" user-emacs-directory)
+  "Where failed `file-notify-add-watch' calls and sweeps are logged.")
+
+(defun my/filewatch--log (fmt &rest args)
+  (write-region (concat (format-time-string "%F %T ") (apply #'format fmt args) "\n")
+                nil my/filewatch-log 'append 'silent))
+
+(defun my/filewatch--callers ()
+  "Functions that called `file-notify-add-watch', innermost first (to spot
+the package)."
+  (let (names seen)
+    (mapbacktrace (lambda (_evald fun _args _flags)
+                    (cond ((eq fun 'file-notify-add-watch) (setq seen t))
+                          ((and seen (symbolp fun) (< (length names) 12)
+                                (not (special-form-p fun)) (not (macrop fun)))
+                           (push fun names)))))
+    (mapconcat #'symbol-name (nreverse names) " < ")))
+
+(defun my/filewatch--log-failure (orig file flags callback)
+  "Log failed watches, then re-signal the error unchanged."
+  (condition-case err
+      (funcall orig file flags callback)
+    (error
+     (my/filewatch--log "add-watch FAILED %s: %S (live watches: %d)\n    stack: %s"
+                        file err (hash-table-count file-notify-descriptors)
+                        (my/filewatch--callers))
+     (signal (car err) (cdr err)))))
+(advice-add 'file-notify-add-watch :around #'my/filewatch--log-failure)
+
+(defun my/filewatch-sweep ()
+  "Remove file watches whose backend is gone; their owners get a `stopped'
+event and re-watch or fall back to polling."
+  (interactive)
+  (let ((dead 0))
+    (dolist (desc (hash-table-keys file-notify-descriptors))
+      (unless (file-notify-valid-p desc)
+        (setq dead (1+ dead))
+        (file-notify-rm-watch desc)))
+    (my/filewatch--log "sweep: removed %d dead watch(es), %d live"
+                       dead (hash-table-count file-notify-descriptors))
+    (when (called-interactively-p 'interactive)
+      (message "Removed %d dead file watch(es), %d live"
+               dead (hash-table-count file-notify-descriptors)))
+    dead))
+
+;; Emacs gets no resume event on Windows: a 30s timer firing much later
+;; than planned means the machine slept.
+(defvar my/filewatch--last-tick (float-time))
+(defun my/filewatch--resume-check ()
+  (let ((now (float-time)))
+    (when (> (- now my/filewatch--last-tick) 90)
+      (my/filewatch--log "resume detected (%.0fs gap)" (- now my/filewatch--last-tick))
+      (my/filewatch-sweep))
+    (setq my/filewatch--last-tick now)))
+(run-with-timer 30 30 #'my/filewatch--resume-check)
+
 ;;; Project
 (use-package project
   :config
@@ -2140,57 +2260,63 @@ Emacs skips frames instead of stretching the animation."
       (my/frame-reveal--gc-hold t)
       (run-with-timer 0 nil #'my/frame-reveal--tick state))))
 
-(defun my/emacs-frame(file-or-command &optional frame-name create-new-frame wait)
-  "Open FILE-OR-COMMAND in a frame named FRAME-NAME, reuse if exists.
-Focus is forced aggressively for Windows compatibility.
+(defun my/window-showing-file (file)
+  "A window showing FILE (or a dired of it) on a visible or iconified frame.
+Prefers a window that is its frame's selected window."
+  (let* ((buf (if (file-directory-p file)
+                  (and (fboundp 'dired-buffers-for-dir)
+                       (car (dired-buffers-for-dir (expand-file-name file))))
+                (find-buffer-visiting file)))
+         (wins (and buf (get-buffer-window-list buf nil 0))))
+    (or (seq-find (lambda (w) (eq w (frame-selected-window (window-frame w)))) wins)
+        (car wins))))
+
+(defun my/delete-frame-if-live (frame)
+  (when (frame-live-p frame) (delete-frame frame)))
+
+(defun my/emacs-frame (file-or-command &optional frame-name create-new-frame wait)
+  "Open FILE-OR-COMMAND in a frame named FRAME-NAME (entry point of ed.exe).
 If FILE-OR-COMMAND starts with '(', evaluate it as an Emacs command.
 WAIT, if non-nil, is a path to a sentinel file deleted when frame closes,
 allowing external processes to block until done.
 
-Callers now invoke emacsclient with -c -F \\='((visibility . nil)), forcing
-the window-system path explicitly instead of letting emacsclient
-auto-detect it client-side (that auto-detection failed intermittently
-after sleep/resume with a \"no tty\" error, even with other frames
-already open). -c always hands this connection a fresh invisible frame
-\(tagged with the `client' frame parameter); ENTRY-FRAME below is that
-frame, adopted below instead of orphaned via a separate `make-frame'
-call. NOTE: this assumes invocation via emacsclient -c — calling this
-interactively would treat your current frame as that throwaway."
+Frame choice, first match wins:
+1. a file already shown in some frame: bring that frame back (even with
+   CREATE-NEW-FRAME; `C-x 5 2' still gives a second frame on it);
+2. a frame named FRAME-NAME, unless CREATE-NEW-FRAME;
+3. the fresh invisible frame emacsclient -c -F \\='((visibility . nil))
+   handed to this connection (ed.exe always passes -c: without it
+   emacsclient's frame-type auto-detection failed after resume);
+4. a new frame.
+An unused -c frame is deleted, otherwise it lingers invisible forever."
   (let* ((entry-frame (selected-frame))
-         (frame (when frame-name
-                  (seq-find
-                   (lambda (f) (string= (frame-parameter f 'name) frame-name))
-                   (frame-list)))))
-    (setq frame
-          (cond
-           ((and frame (not create-new-frame)) frame)
-           ;; Reuse an auto-created emacsclientw frame instead of spawning another
-           ((and (not create-new-frame)
-                 (seq-find (lambda (f)
-                             (and (frame-parameter f 'client)
-                                  (frame-visible-p f)))
-                           (frame-list)))
-            (let ((f (seq-find (lambda (f)
-                                 (and (frame-parameter f 'client)
-                                      (frame-visible-p f)))
+         (client-frame (and (frame-parameter entry-frame 'client)
+                            (not (frame-visible-p entry-frame))
+                            entry-frame))
+         (file-win (unless (string-prefix-p "(" file-or-command)
+                     (my/window-showing-file file-or-command)))
+         (named (and frame-name (not create-new-frame)
+                     (seq-find (lambda (f)
+                                 (and (not (eq f client-frame))
+                                      (string= (frame-parameter f 'name) frame-name)))
                                (frame-list))))
-              (when frame-name
-                (set-frame-parameter f 'name frame-name))
-              f))
-           ;; -c already gave us a fresh (invisible) frame for this
-           ;; connection; adopt it instead of make-frame-ing a second one
-           ;; and leaving this one behind as an orphaned blank frame.
-           ((frame-parameter entry-frame 'client)
-            (when frame-name
-              (set-frame-parameter entry-frame 'name frame-name))
-            entry-frame)
-           (t (make-frame (when frame-name `((name . ,frame-name)))))))
+         (frame (cond (file-win (window-frame file-win))
+                      (named named)
+                      (client-frame client-frame)
+                      (t (make-frame-on-display "w32" '((visibility . nil)))))))
+    (when (and frame-name (not file-win) (not named))
+      (set-frame-parameter frame 'name frame-name))
+    (when (and client-frame (not (eq frame client-frame)))
+      ;; after this request returns: deleting the connection's own frame
+      ;; mid-request would drop the client before its reply
+      (run-at-time 0 nil #'my/delete-frame-if-live client-frame))
     (my/frame-reveal frame)
     (raise-frame frame)
     (if (fboundp 'w32-focus-frame)
         (w32-focus-frame frame)
       (select-frame-set-input-focus frame))
     (select-frame frame)
+    (when file-win (select-window file-win))
     (if (string-prefix-p "(" file-or-command)
         (eval (read file-or-command))
       (find-file file-or-command))
