@@ -1285,20 +1285,30 @@ Uses Windows Terminal (wt) if available, otherwise cmd."
                  (replace-regexp-in-string "\"" "\\\\\"" title)))))
      ((eq system-type 'windows-nt)
       (let ((toast-script-path "c:\\ws\\code\\powershell\\toaster\\toast.ps1")
-            (emacs-exe-path "C:\\ws\\apps\\scoop\\apps\\emacs\\current\\bin\\runemacs.exe"))
-        (if (and (file-exists-p toast-script-path)
-                 (file-exists-p emacs-exe-path))
-            (start-process "toast-notification" nil
-                           "powershell"
-                           "-File" toast-script-path
-                           "-Title" title
-                           "-Message" message
-                           "-AppID" emacs-exe-path)
-          (start-process-shell-command
-           "notification" nil
-           (format "powershell -Command \"[System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); [System.Windows.Forms.MessageBox]::Show('%s', '%s')\""
+            (emacs-exe-path "C:\\ws\\apps\\scoop\\apps\\emacs\\current\\bin\\runemacs.exe")
+            ;; Prefer Windows PowerShell 5.1 (starts ~100ms faster); fall back to
+            ;; pwsh 7 should Windows ever drop it.
+            (ps-exe (or (executable-find "powershell") (executable-find "pwsh")))
+            ;; Unset PSModulePath: when Emacs is started from pwsh 7 it inherits
+            ;; pwsh's module path, and Windows PowerShell then can't see BurntToast.
+            (process-environment (cons "PSModulePath" process-environment)))
+        (cond
+         ((null ps-exe)
+          (message "Notification: %s - %s" title message))
+         ((and (file-exists-p toast-script-path)
+               (file-exists-p emacs-exe-path))
+          (start-process "toast-notification" nil ps-exe
+                         "-NoProfile" "-ExecutionPolicy" "Bypass"
+                         "-File" toast-script-path
+                         "-Title" title
+                         "-Message" message
+                         "-AppID" emacs-exe-path))
+         (t
+          (start-process
+           "notification" nil ps-exe "-NoProfile" "-Command"
+           (format "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('%s', '%s')"
                    (replace-regexp-in-string "'" "''" message)
-                   (replace-regexp-in-string "'" "''" title))))))
+                   (replace-regexp-in-string "'" "''" title)))))))
      ((eq system-type 'gnu/linux)
       (if (executable-find "notify-send")
           (start-process-shell-command
