@@ -1127,6 +1127,13 @@ Uses Windows Terminal (wt) if available, otherwise cmd."
                   (calendar-absolute-from-gregorian (list month day year)))))
         'font-lock-face 'font-lock-function-name-face))
 
+;;; Images
+(defun my/reset-images ()
+  "Try to reset org image machinery"
+  (interactive)
+  (clear-image-cache t)
+  (org-redisplay-inline-images)
+    )
 ;;; ImageMagick
 ;; ImageMagick 7 uses "magick" instead of "convert"
 (when (eq system-type 'windows-nt)
