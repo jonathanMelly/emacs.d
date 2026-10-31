@@ -1005,12 +1005,52 @@ if Emacs was killed while narrowed) and restore its full project list."
          (message "Treemacs recovery failed (%s), dropping file" err)
          (my/treemacs--drop-recovery)))))
 
+  (defun my/treemacs--scope-project-name (path)
+    "Return the built-in project.el name of the project rooted at PATH.
+Return nil when PATH is not itself the root of a project.el project,
+e.g. a single .org note, or a directory nested inside a larger
+project: there the built-in name would describe the enclosing project
+rather than this one."
+    (and (file-directory-p path)
+         (require 'project nil t)
+         (let ((pr (condition-case nil
+                       (project-current nil path)
+                     (error nil))))
+           (when (and pr
+                      (string-equal (treemacs-canonical-path (project-root pr))
+                                    path))
+             (project-name pr)))))
+
+  (defun my/treemacs--scope-entry (path treemacs-name frame-p)
+    "Return (LABEL NAME) for the project located at PATH.
+TREEMACS-NAME is the name the treemacs workspace gives that project,
+FRAME-P marks it as backing a buffer open in the current frame.
+NAME is the built-in project.el name when it applies, else
+TREEMACS-NAME.  LABEL shows that name, followed by the treemacs name
+in parentheses when the two differ, followed by the path: the path
+keeps the candidate recognisable and searchable, since orderless
+matches literal substrings."
+    (let* ((pname (my/treemacs--scope-project-name path))
+           (name  (or pname treemacs-name)))
+      (list (format "%s%s%s  %s"
+                    (if frame-p "[frame] " "")
+                    name
+                    (if (and pname treemacs-name (not (string= pname treemacs-name)))
+                        (format " (%s)" treemacs-name)
+                      "")
+                    path)
+            name)))
+
   (defun my/treemacs-toggle-project-scope ()
     "Toggle between full workspace and single-project view.
 Narrows the current workspace in-place (no workspace switching).
 Writes a recovery file first so a hard kill cannot corrupt workspaces.
 Prompts to pick a project; also offers the current buffer's project
-if it lives outside the workspace."
+if it lives outside the workspace.
+Projects are labelled with their project.el name when known (with the
+treemacs name in parentheses when it differs) followed by their path,
+and those backing a buffer open in the current frame are tagged
+[frame]."
     (interactive)
     (if (my/treemacs--frame-narrowed-p)
         (my/treemacs--restore-workspace-projects)
@@ -1030,24 +1070,34 @@ if it lives outside the workspace."
                                              (with-selected-window w
                                                (treemacs--find-current-user-project))))
                                          (window-list)))))
+             ;; Canonical paths of the projects backing those open buffers
+             (frame-paths (delete-dups
+                           (mapcar #'treemacs-canonical-path frame-roots)))
+             ;; candidate = (LABEL PATH NAME)
              (candidates  (mapcar (lambda (p)
-                                    (cons (treemacs-project->name p)
-                                          (treemacs-canonical-path
-                                           (treemacs-project->path p))))
+                                    (let* ((path  (treemacs-canonical-path
+                                                   (treemacs-project->path p)))
+                                           (tname (treemacs-project->name p))
+                                           (entry (my/treemacs--scope-entry
+                                                   path tname
+                                                   (and (member path frame-paths) t))))
+                                      (list (car entry) path (cdr entry))))
                                   ws-projects)))
         ;; Append frame-window roots not already in the workspace
-        (dolist (root frame-roots)
-          (let ((canon (treemacs-canonical-path root)))
-            (unless (member canon ws-paths)
-              (push (cons (format "[frame] %s" (treemacs--filename canon)) canon)
-                    candidates))))
+        (dolist (root frame-paths)
+          (unless (member root ws-paths)
+            (let ((entry (my/treemacs--scope-entry
+                          root (treemacs--filename root) t)))
+              (push (list (car entry) root (cdr entry)) candidates))))
         (unless candidates (user-error "No projects found"))
         (let* ((orig-name (treemacs-workspace->name ws))
                (chosen    (completing-read
                            (format "Narrow [%s] to: " orig-name)
                            (mapcar #'car candidates) nil t))
-               (path         (cdr (assoc chosen candidates)))
-               (narrowed-name (format "project:%s" chosen)))
+               (entry      (assoc chosen candidates))
+               (path         (nth 1 entry))
+               (project-name (nth 2 entry))
+               (narrowed-name (format "project:%s" project-name)))
           ;; Store state on this frame FIRST so write-recovery can include it
           (my/treemacs--frame-set-narrow-state ws-projects ws orig-name)
           ;; Write recovery BEFORE mutating the workspace (narrowed-name not set yet,
@@ -1058,7 +1108,7 @@ if it lives outside the workspace."
           (my/treemacs--rename-workspace ws narrowed-name)
           ;; Rewrite so the recovery entry now carries narrowed-name for hard-kill lookup
           (my/treemacs--write-recovery)
-          (message "Treemacs: narrowed to \"%s\"" chosen)))))
+          (message "Treemacs: narrowed to \"%s\"" project-name)))))
 
   ;; Restore ALL narrowed frames on graceful quit before treemacs writes its persist file
   (defun my/treemacs--restore-all-frames ()
