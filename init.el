@@ -304,6 +304,16 @@
 ;; OS input focus to the target frame (same issue worked around below in
 ;; my/emacs-frame). Advise it globally so other-frame (C-x 5 o), C-x f
 ;; (my/consult-frame), consult-buffer-other-frame, etc. all grab focus.
+;; (when (eq system-type 'windows-nt)
+;;   (advice-add 'select-frame-set-input-focus :around
+;;               (lambda (orig frame &rest args)
+;;                 (raise-frame frame)
+;;                 (if (fboundp 'w32-focus-frame)
+;;                     (w32-focus-frame frame)
+;;                   (apply orig frame args))
+;;                 (select-frame frame))))
+
+;; we kanata hook
 (when (eq system-type 'windows-nt)
   (advice-add 'select-frame-set-input-focus :around
               (lambda (orig frame &rest args)
@@ -313,6 +323,16 @@
                   (apply orig frame args))
                 (select-frame frame))))
 
+  (defun my/kanata-first-again (&optional _frame)
+    "Restart Kanata when the first GUI frame appears."
+    (when (= 1 (seq-count #'display-graphic-p (frame-list)))
+      (call-process "wew" nil 0 nil "restart")))
+
+  ;; daemon / emacsclient -c
+  (add-hook 'after-make-frame-functions #'my/kanata-first-again)
+
+  ;; standalone emacs
+  (add-hook 'window-setup-hook #'my/kanata-first-again))
 
 ;;; Frames & Windows
 (winner-mode 1)
