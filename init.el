@@ -1526,6 +1526,34 @@ Uses Windows Terminal (wt) if available, otherwise cmd."
   (setq eglot-sync-connect nil)
   (setq eglot-connect-timeout 60))
 
+;; Windows Emacs can only run ~30 subprocesses at once; past that every
+;; make-process (timers, toasts, magit...) fails with "Too many open files".
+;; Opening many projects (e.g. one omnisharp per student repo) used to leak
+;; one server each, so shut a server down with its last buffer and keep only
+;; the N most recently started ones alive.
+(setq eglot-autoshutdown t)
+
+(defvar my/eglot-max-servers 5
+  "Maximum number of live eglot servers; the oldest are shut down beyond it.")
+(defvar my/eglot--servers nil
+  "Live eglot servers, most recently started first.")
+
+(defun my/eglot-limit-servers (server)
+  "Record SERVER and shut down the oldest servers beyond `my/eglot-max-servers'."
+  (setq my/eglot--servers
+        (cons server (seq-filter #'jsonrpc-running-p
+                                 (delq server my/eglot--servers))))
+  (let ((extra (nthcdr my/eglot-max-servers my/eglot--servers)))
+    (when extra
+      (setq my/eglot--servers (butlast my/eglot--servers (length extra)))
+      (run-at-time 0 nil
+                   (lambda ()
+                     (dolist (s extra)
+                       (when (jsonrpc-running-p s)
+                         (ignore-errors (eglot-shutdown s nil 2)))))))))
+
+(add-hook 'eglot-connect-hook #'my/eglot-limit-servers)
+
 (use-package yasnippet
   :ensure t
   :config
