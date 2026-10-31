@@ -315,13 +315,6 @@
 
 ;; we kanata hook
 (when (eq system-type 'windows-nt)
-  (advice-add 'select-frame-set-input-focus :around
-              (lambda (orig frame &rest args)
-                (raise-frame frame)
-                (if (fboundp 'w32-focus-frame)
-                    (w32-focus-frame frame)
-                  (apply orig frame args))
-                (select-frame frame))))
 
   (defun my/kanata-first-again (&optional _frame)
     "Restart Kanata when the first GUI frame appears."
