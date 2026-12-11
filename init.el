@@ -50,6 +50,15 @@
 (elpaca elpaca-use-package
   (elpaca-use-package-mode))
 
+;; compat ships (older) with Emacs 30, so elpaca treats it as built-in and
+;; never installs it; magit/transient/vertico/consult... now need >= 31.
+;; Declaring it explicitly makes elpaca build it from GNU ELPA.
+(elpaca compat)
+
+;; New magit/transient dependency (tarsius/cond-let, on MELPA). Must be queued
+;; before them so elpaca can resolve its repo dir.
+(elpaca cond-let)
+
 
 ;;; System
 ;; Encoding — set early before packages load
@@ -101,7 +110,8 @@ and t for a new file never saved."
   (my/autosave-buffer)
   (when (frame-focus-state)
     (when my/file-watches-lock-dirs
-      (my/filewatch-sweep)             ; resume from standby, see ;;; File watches
+      (when (fboundp 'my/filewatch-sweep) ; not defined if init aborted early
+        (my/filewatch-sweep))            ; resume from standby, see ;;; File watches
       (my/treemacs-refresh-visible))
     (auto-revert-buffers)))            ; revert unwatched buffers, re-add swept watches
 
@@ -1439,7 +1449,9 @@ Without an `ssh-connect' command, TRAMP is used in every case."
   ;; consult-find doesn't work well on Windows (uses Windows find, not gfind)
   (setq consult-denote-find-command 'consult-fd)
   (denote-rename-buffer-mode 1))
-
+(use-package denote-regexp
+  :ensure t
+  )
 (use-package denote-explore
   :ensure t
   :bind
@@ -2661,12 +2673,24 @@ An unused -c frame is deleted, otherwise it lingers invisible forever."
 (defvar my/elpaca-version-cache (make-hash-table :test 'eq)
   "Cache: package-id → (current-ver upstream-ver commit-count).")
 
+(defvar my/elpaca--git-last-error nil
+  "First line of the last failed `my/elpaca--git' call (stderr), or nil.")
+
 (defun my/elpaca--git (repo &rest args)
-  "Run git in REPO with ARGS. Return trimmed output or nil on failure."
+  "Run git in REPO with ARGS. Return trimmed output or nil on failure.
+On failure, `my/elpaca--git-last-error' holds the reason."
   (let ((default-directory repo))
     (with-temp-buffer
-      (when (= 0 (apply #'call-process "git" nil t nil args))
-        (string-trim (buffer-string))))))
+      (let ((status (apply #'call-process "git" nil t nil args))
+            (out (string-trim (buffer-string))))
+        (if (eq status 0)
+            (progn (setq my/elpaca--git-last-error nil) out)
+          (setq my/elpaca--git-last-error
+                (let ((line (car (split-string out "\n" t))))
+                  (if (and line (not (string-empty-p line)))
+                      (replace-regexp-in-string "\\`fatal: " "" line)
+                    (format "git exit %s" status))))
+          nil)))))
 
 (defun my/elpaca--upstream-latest-tag (e)
   "Return latest version tag merged into @{upstream} for E.
@@ -2689,21 +2713,34 @@ Run after `elpaca-fetch-all'. Bound to C in elpaca-manager."
     (when-let* ((e    (cdr item))
                 (repo (elpaca<-repo-dir e))
                 ((file-directory-p (expand-file-name ".git" repo))))
-      (puthash (car item)
-               (list (ignore-errors (or (elpaca--declared-version e) (elpaca-latest-tag e)))
-                     (ignore-errors (my/elpaca--upstream-latest-tag e))
-                     (my/elpaca--git repo "rev-list" "HEAD..@{upstream}" "--count"))
-               my/elpaca-version-cache)))
+      (let* ((cur (ignore-errors (or (elpaca--declared-version e) (elpaca-latest-tag e))))
+             (up  (ignore-errors (my/elpaca--upstream-latest-tag e)))
+             (cnt (my/elpaca--git repo "rev-list" "HEAD..@{upstream}" "--count")))
+        ;; Third slot: count string, or (err . reason) when git failed.
+        (puthash (car item)
+                 (list cur up (or cnt (cons 'err (or my/elpaca--git-last-error "git failed"))))
+                 my/elpaca-version-cache))))
   (when-let* ((buf (get-buffer elpaca-manager-buffer)))
     (with-current-buffer buf (elpaca-ui-search-refresh)))
   (message "elpaca: versions refreshed (%d packages)" (hash-table-count my/elpaca-version-cache)))
+
+(defun my/elpaca-update-all ()
+  "Refresh menus, fetch all repos, then refresh the version columns.
+Stale menus miss new dependencies (e.g. cond-let): run this before updating."
+  (interactive)
+  (elpaca-update-menus)
+  (letrec ((refresh (lambda ()
+                      (remove-hook 'elpaca-post-queue-hook refresh)
+                      (my/elpaca-refresh-versions))))
+    (add-hook 'elpaca-post-queue-hook refresh)
+    (elpaca-fetch-all)))
 
 (with-eval-after-load 'elpaca-manager
 
   (define-advice elpaca-manager-mode (:after () my/add-version-columns)
     "Add Ver. and New columns to elpaca-manager."
     (setq tabulated-list-format
-          (vconcat tabulated-list-format [("Ver." 12 t) ("New" 18 nil)]))
+          (vconcat tabulated-list-format [("Ver." 12 t) ("New" 36 nil)]))
     (tabulated-list-init-header))
 
   (define-advice elpaca-manager--entries (:filter-return (entries) my/add-version-data)
@@ -2714,10 +2751,17 @@ Run after `elpaca-fetch-all'. Bound to C in elpaca-manager."
               (inf (gethash id my/elpaca-version-cache))
               (cur (or (nth 0 inf) ""))
               (up  (or (nth 1 inf) ""))
-              (cnt (string-to-number (or (nth 2 inf) "0")))
+              (raw (nth 2 inf))
+              (cnt (if (stringp raw) (string-to-number raw) 0))
               (new (cond
+                    ((consp raw)
+                     (propertize (format "? %s" (cdr raw)) 'face 'error
+                                 'help-echo (cdr raw)))
                     ((= cnt 0) "")
-                    ((and (not (string-empty-p up)) (not (equal cur up)))
+                    ((and (not (string-empty-p up))
+                          (not (string-empty-p cur))
+                          ;; only a real bump if upstream tag is strictly newer
+                          (ignore-errors (version< cur up)))
                      ;; tag différent = vrai bump de version
                      (propertize (format "! %s (+%d)" up cnt) 'face 'error))
                     (t
