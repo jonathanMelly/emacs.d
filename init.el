@@ -5,15 +5,29 @@
 (setenv "GIT_WORK_TREE" nil)
 
 ;; Elpaca package manager — must come first in init.el
-(defvar elpaca-installer-version 0.11)
+;;
+;; The block below up to `(elpaca `(,@elpaca-order))' is Elpaca's stock
+;; installer, copied verbatim (no local changes). It is versioned: Elpaca
+;; warns "installer version does not match N" at startup when it is outdated
+;; (after a package update brought a new Elpaca; 0.12 renamed repos/ to
+;; sources/ and broke it). To upgrade it:
+;;   1. Close Emacs.
+;;   2. Open elpaca/sources/elpaca/doc/installer.el (or the README "Installer"
+;;      section) and copy its block over the one below, replacing it entirely.
+;;   3. If the release notes say a directory was renamed, rename it in
+;;      elpaca/ (e.g. repos -> sources) and delete elpaca/builds/ (symlinks
+;;      into the old path dangle; Elpaca rebuilds them at next start).
+;;   4. Start Emacs, then check the `C' key (versions) in `elpaca-manager':
+;;      `my/elpaca-refresh-versions' uses Elpaca internals that get renamed.
+(defvar elpaca-installer-version 0.12)
 (defvar elpaca-directory (expand-file-name "elpaca/" user-emacs-directory))
 (defvar elpaca-builds-directory (expand-file-name "builds/" elpaca-directory))
-(defvar elpaca-repos-directory (expand-file-name "repos/" elpaca-directory))
+(defvar elpaca-sources-directory (expand-file-name "sources/" elpaca-directory))
 (defvar elpaca-order '(elpaca :repo "https://github.com/progfolio/elpaca.git"
                               :ref nil :depth 1 :inherit ignore
                               :files (:defaults "elpaca-test.el" (:exclude "extensions"))
-                              :build (:not elpaca--activate-package)))
-(let* ((repo  (expand-file-name "elpaca/" elpaca-repos-directory))
+                              :build (:not elpaca-activate)))
+(let* ((repo  (expand-file-name "elpaca/" elpaca-sources-directory))
        (build (expand-file-name "elpaca/" elpaca-builds-directory))
        (order (cdr elpaca-order))
        (default-directory repo))
@@ -618,7 +632,7 @@ With C-u: full absolute path."
         (vertico--update)))))
 
 ;; https://github.com/minad/consult
-;; DOC: ~/.emacs.d/elpaca/repos/consult/README.org
+;; DOC: ~/.emacs.d/elpaca/sources/consult/README.org
 (use-package consult :ensure t
   :bind (;; C-c bindings in `mode-specific-map'
          ("C-c M-x" . consult-mode-command)
@@ -2694,10 +2708,10 @@ On failure, `my/elpaca--git-last-error' holds the reason."
 
 (defun my/elpaca--upstream-latest-tag (e)
   "Return latest version tag merged into @{upstream} for E.
-Uses same regexp as `elpaca-latest-tag'."
-  (let* ((repo   (elpaca<-repo-dir e))
+Uses same regexp as `elpaca-git-latest-tag'."
+  (let* ((repo   (elpaca<-source-dir e))
          (recipe (elpaca<-recipe e))
-         (regexp (or (plist-get recipe :version-regexp) elpaca--tag-regexp))
+         (regexp (or (plist-get recipe :version-regexp) elpaca-git--tag-regexp))
          (out    (my/elpaca--git repo "tag" "--sort=-creatordate" "--merged" "@{upstream}")))
     (when out
       (cl-loop for tag in (split-string out "\n" t)
@@ -2711,9 +2725,9 @@ Run after `elpaca-fetch-all'. Bound to C in elpaca-manager."
   (clrhash my/elpaca-version-cache)
   (dolist (item (elpaca--queued))
     (when-let* ((e    (cdr item))
-                (repo (elpaca<-repo-dir e))
+                (repo (elpaca<-source-dir e))
                 ((file-directory-p (expand-file-name ".git" repo))))
-      (let* ((cur (ignore-errors (or (elpaca--declared-version e) (elpaca-latest-tag e))))
+      (let* ((cur (ignore-errors (or (elpaca--declared-version e) (elpaca-git-latest-tag e))))
              (up  (ignore-errors (my/elpaca--upstream-latest-tag e)))
              (cnt (my/elpaca--git repo "rev-list" "HEAD..@{upstream}" "--count")))
         ;; Third slot: count string, or (err . reason) when git failed.
