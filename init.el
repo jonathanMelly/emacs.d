@@ -442,50 +442,53 @@ Navigate through window configuration history with instant preview."
 (global-set-key (kbd "C-c 3") (lambda () (interactive) (hide-levels-universal 3)))
 (global-set-key (kbd "C-c 4") (lambda () (interactive) (hide-levels-universal 4)))
 
-;; Undo-redo — avoids M-_ issues with kana altgr layout
-(keymap-global-set "C-!" 'undo-redo)
 
 ;; Bépo+kana layout: f5-f12 mapped to bracket/symbol characters
 ;; vkoem8 "kana" key doesn't work with modifier keys, so we remap here
-(define-key key-translation-map [f5] (kbd "["))
-(global-set-key (kbd "C-<f5>") (key-binding (kbd "C-[")))
-(global-set-key (kbd "M-<f5>") (key-binding (kbd "M-[")))
-(global-set-key (kbd "C-M-<f5>") (key-binding (kbd "C-M-[")))
+;; not anymore needed thanks to kanata and we
 
-(define-key key-translation-map [f6] (kbd "]"))
-(global-set-key (kbd "C-<f6>") (key-binding (kbd "C-]")))
-(global-set-key (kbd "M-<f6>") (key-binding (kbd "M-]")))
-(global-set-key (kbd "C-M-<f6>") (key-binding (kbd "C-M-]")))
+;; Undo-redo — avoids M-_ issues with kana altgr layout
+;(keymap-global-set "C-!" 'undo-redo)
 
-(define-key key-translation-map [f7] (kbd "{"))
-(global-set-key (kbd "C-<f7>") (key-binding (kbd "C-}")))
-(global-set-key (kbd "M-<f7>") (key-binding (kbd "M-}")))
-(global-set-key (kbd "C-M-<f7>") (key-binding (kbd "C-M-}")))
+;(define-key key-translation-map [f5] (kbd "["))
+;(global-set-key (kbd "C-<f5>") (key-binding (kbd "C-[")))
+;(global-set-key (kbd "M-<f5>") (key-binding (kbd "M-[")))
+;(global-set-key (kbd "C-M-<f5>") (key-binding (kbd "C-M-[")))
 
-(define-key key-translation-map [f8] (kbd "}"))
-(global-set-key (kbd "C-<f8>") (key-binding (kbd "C-}")))
-(global-set-key (kbd "M-<f8>") (key-binding (kbd "M-}")))
-(global-set-key (kbd "C-M-<f8>") (key-binding (kbd "C-M-}")))
+;(define-key key-translation-map [f6] (kbd "]"))
+;(global-set-key (kbd "C-<f6>") (key-binding (kbd "C-]")))
+;(global-set-key (kbd "M-<f6>") (key-binding (kbd "M-]")))
+;(global-set-key (kbd "C-M-<f6>") (key-binding (kbd "C-M-]")))
 
-(define-key key-translation-map [f9] (kbd "<"))
-(global-set-key (kbd "C-<f9>") (key-binding (kbd "C-<")))
-(global-set-key (kbd "M-<f9>") (key-binding (kbd "M-<")))
-(global-set-key (kbd "C-M-<f9>") (key-binding (kbd "C-M-<")))
+;(define-key key-translation-map [f7] (kbd "{"))
+;; (global-set-key (kbd "C-<f7>") (key-binding (kbd "C-}")))
+;; (global-set-key (kbd "M-<f7>") (key-binding (kbd "M-}")))
+;; (global-set-key (kbd "C-M-<f7>") (key-binding (kbd "C-M-}")))
 
-(define-key key-translation-map [f10] (kbd ">"))
-(global-set-key (kbd "C-<f10>") (key-binding (kbd "C->")))
-(global-set-key (kbd "M-<f10>") (key-binding (kbd "M->")))
-(global-set-key (kbd "C-M-<f10>") (key-binding (kbd "C-M->")))
+;; (define-key key-translation-map [f8] (kbd "}"))
+;; (global-set-key (kbd "C-<f8>") (key-binding (kbd "C-}")))
+;; (global-set-key (kbd "M-<f8>") (key-binding (kbd "M-}")))
+;; (global-set-key (kbd "C-M-<f8>") (key-binding (kbd "C-M-}")))
 
-(define-key key-translation-map [f11] (kbd "@"))
-(global-set-key (kbd "C-<f11>") (key-binding (kbd "C-@")))
-(global-set-key (kbd "M-<f11>") (key-binding (kbd "M-@")))
-(global-set-key (kbd "C-M-<f11>") (key-binding (kbd "C-M-@")))
+;; (define-key key-translation-map [f9] (kbd "<"))
+;; (global-set-key (kbd "C-<f9>") (key-binding (kbd "C-<")))
+;; (global-set-key (kbd "M-<f9>") (key-binding (kbd "M-<")))
+;; (global-set-key (kbd "C-M-<f9>") (key-binding (kbd "C-M-<")))
 
-(define-key key-translation-map [f12] (kbd "%"))
-(global-set-key (kbd "C-<f12>") (key-binding (kbd "C-%")))
-(global-set-key (kbd "M-<f12>") (key-binding (kbd "M-%")))
-(global-set-key (kbd "C-M-<f12>") (key-binding (kbd "C-M-%")))
+;; (define-key key-translation-map [f10] (kbd ">"))
+;; (global-set-key (kbd "C-<f10>") (key-binding (kbd "C->")))
+;; (global-set-key (kbd "M-<f10>") (key-binding (kbd "M->")))
+;; (global-set-key (kbd "C-M-<f10>") (key-binding (kbd "C-M->")))
+
+;; (define-key key-translation-map [f11] (kbd "@"))
+;; (global-set-key (kbd "C-<f11>") (key-binding (kbd "C-@")))
+;; (global-set-key (kbd "M-<f11>") (key-binding (kbd "M-@")))
+;; (global-set-key (kbd "C-M-<f11>") (key-binding (kbd "C-M-@")))
+
+;; (define-key key-translation-map [f12] (kbd "%"))
+;; (global-set-key (kbd "C-<f12>") (key-binding (kbd "C-%")))
+;; (global-set-key (kbd "M-<f12>") (key-binding (kbd "M-%")))
+;; (global-set-key (kbd "C-M-<f12>") (key-binding (kbd "C-M-%")))
 
 ;; Open Total Commander at current buffer's location (or default-directory)
 (defun my/open-totalcmd-here ()
@@ -1237,7 +1240,10 @@ Uses Windows Terminal (wt) if available, otherwise cmd."
                         (expand-file-name "OneDrive" "~"))))
 
 (defun my/coaching-template ()
-  (expand-file-name "coaching-etml-template.org" (my/coaching-dir)))
+  "Return the contents of the coaching template file as a string."
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name "coaching-etml-template.org" (my/coaching-dir)))
+    (buffer-string)))
 
 (defun my/coaching-file ()
   (setq my/coaching-student (read-string "Élève: "))
@@ -1248,7 +1254,7 @@ Uses Windows Terminal (wt) if available, otherwise cmd."
          "* TODO %^{Title}\nSCHEDULED: %^{Scheduled}t\n%i%?")
         ("c" "Coaching ETML" plain
          (file my/coaching-file)
-         (file my/coaching-template)
+         (function my/coaching-template)
          :no-save t
          :jump-to-captured t
          :hook (org-fold-hide-drawer-all flyspell-mode)
@@ -1273,10 +1279,90 @@ Uses Windows Terminal (wt) if available, otherwise cmd."
   (setq org-todo-keywords
         '((sequence "TODO(t)" "WIP(i)" "WAIT(w@/!)" "|" "DONE(d)" "DROP(r)")))
   (setq org-use-fast-todo-selection 'expert)
-  ;; SSH link handler — requires ssh-connect alias/cmd (redirects to plink on Windows)
-  (org-link-set-parameters "ssh"
-                           :follow (lambda (path)
-                                     (start-process "ssh-connect" nil "ssh-connect" path))))
+  ;; SSH links: C-c C-o terminal, C-u TRAMP ~, C-u C-u TRAMP sudo /
+  (org-link-set-parameters "ssh" :follow #'my/ssh-follow))
+
+;;; SSH shortcuts (terminal + TRAMP from the same `ssh:' org links)
+(defvar my/ssh-shortcuts-file
+  "~/org/kb/20250918T163943--ssh__favori_lien_reseau_ssh.org"
+  "Org file whose `ssh:' links are offered by `my/ssh-tramp'.")
+
+;; ssh comes from PATH: Scoop's OpenSSH is first there, so it reaches the
+;; Windows agent that KeePass fills (Git's ssh would not).
+(with-eval-after-load 'tramp
+  ;; Some hosts (e.g. Elara) end their login prompt with an OSC sequence such
+  ;; as iTerm2's "ESC]1337;CurrentDir=/ BEL": the default pattern then never
+  ;; matches and TRAMP hangs on "Opening connection".  Accept trailing OSCs.
+  (setq tramp-shell-prompt-pattern
+        (concat tramp-shell-prompt-pattern
+                "\\(?:\e\\][^\a\e]*\\(?:\a\\|\e\\\\\\)\\)*")
+        tramp-connection-timeout 20))   ; bound the freeze if a login stalls
+
+;; Leave no copies of remote files on servers (a `.env~' holds the secrets
+;; too) and no `.#file' lock links.  Auto-saves already go to a local temp dir.
+(setq backup-enable-predicate
+      (lambda (name)
+        (and (not (file-remote-p name)) (normal-backup-enable-predicate name)))
+      remote-file-name-inhibit-locks t)
+
+;; TRAMP freezes Emacs while it logs in, so a background ssh first checks the
+;; host answers (network, host key) before handing over to TRAMP.
+(defun my/ssh-tramp-open (target &optional sudo)
+  "Open TARGET (\"user@host[:port]\") over TRAMP: ~, or with SUDO / as root."
+  (unless (string-match "\\`\\(\\(?:.*@\\)?\\([^:@]+\\)\\)\\(?::\\([0-9]+\\)\\)?\\'"
+                        target)
+    (user-error "Invalid SSH target: %s" target))
+  (let* ((dest (match-string 1 target))
+         (host (match-string 2 target))
+         (port (match-string 3 target))
+         (hop (concat "/sshx:" dest (and port (concat "#" port))))
+         (path (if sudo (format "%s|sudo:%s:/" hop host) (concat hop ":~/"))))
+    (message "SSH: checking %s..." target)
+    (make-process
+     :name (concat "ssh-probe " target)
+     :buffer (generate-new-buffer " *ssh-probe*")
+     :connection-type 'pipe
+     :command `("ssh" "-o" "BatchMode=yes" "-o" "ConnectTimeout=10"
+                ,@(and port (list "-p" port)) ,dest "true")
+     :sentinel
+     (lambda (proc _event)
+       (unless (process-live-p proc)
+         (let ((out (with-current-buffer (process-buffer proc)
+                      (string-trim (buffer-string)))))
+           (kill-buffer (process-buffer proc))
+           ;; Password-only hosts fail BatchMode: TRAMP can still prompt.
+           (if (or (zerop (process-exit-status proc))
+                   (string-match-p "Permission denied" out))
+               (progn (message "SSH: opening %s" path) (dired path))
+             (message "SSH %s failed: %s" target
+                      (car (last (split-string out "\n" t)))))))))))
+
+(defun my/ssh-follow (target &optional arg)
+  "Open ssh link TARGET in a terminal, or with prefix ARG over TRAMP.
+\\[universal-argument] opens the home directory, twice opens / with sudo.
+Without an `ssh-connect' command, TRAMP is used in every case."
+  (if (or arg (not (executable-find "ssh-connect")))
+      (my/ssh-tramp-open target (equal arg '(16)))
+    (start-process "ssh-connect" nil "ssh-connect" target)))
+
+(defun my/ssh-shortcuts ()
+  "Return an alist of (LABEL . TARGET) from `my/ssh-shortcuts-file'."
+  (with-temp-buffer
+    (insert-file-contents my/ssh-shortcuts-file)
+    (let (shortcuts)
+      (while (re-search-forward
+              "\\[\\[ssh:\\([^]]+\\)\\]\\[\\([^]]+\\)\\]\\]" nil t)
+        (push (cons (format "%s  (%s)" (match-string 2) (match-string 1))
+                    (match-string 1))
+              shortcuts))
+      (nreverse shortcuts))))
+
+(defun my/ssh-tramp (&optional sudo)
+  "Pick an ssh shortcut and open it over TRAMP.  With prefix SUDO, open / as root."
+  (interactive "P")
+  (let* ((shortcuts (my/ssh-shortcuts))
+         (label (completing-read "SSH: " shortcuts nil t)))
+    (my/ssh-tramp-open (cdr (assoc label shortcuts)) sudo)))
 
 (setq org-refile-targets '((nil :maxlevel . 9)
                             (org-agenda-files :maxlevel . 9)))
@@ -2609,3 +2695,4 @@ Run after `elpaca-fetch-all'. Bound to C in elpaca-manager."
  '(ignored-local-variable-values '((org-imenu-depth . 5)))
  '(safe-local-variable-values '((org-imenu-depth . 10) (org-imenu-depth . 4))))
 (custom-set-faces)
+(put 'narrow-to-region 'disabled nil)
