@@ -56,17 +56,57 @@
 (prefer-coding-system 'utf-8)
 (set-default-coding-systems 'utf-8)
 
-;; Auto-revert buffers when files change on disk
+(defconst my/file-watches-lock-dirs (eq system-type 'windows-nt)
+  "Non-nil where a file watch locks its directory: a w32notify watch keeps a
+handle open, so Explorer cannot delete or rename it nor its parents.
+There, treemacs and eglot get no watches (they watch whole trees, buffer or
+not). Auto-revert keeps its one watch per file buffer: kill the buffer to
+free the folder.")
+
+;; Auto-revert on OS file events. Emacs polls every 5s by default even with
+;; watches (they can miss events); this stops the timer whenever every
+;; auto-revert buffer has a watch: it only ticks once after a file is opened
+;; (that tick adds the watch) and while an unwatchable file (UNC path,
+;; failed watch) stays open. Focus-in also checks, see `my/on-focus-change'.
+(setq auto-revert-avoid-polling t)
 (global-auto-revert-mode 1)
 
 ;; Autosave when Emacs loses focus (e.g. switching to browser for testing)
+(defun my/autosave-safe-p ()
+  "Non-nil if saving the current buffer cannot prompt or undo a deletion.
+`verify-visited-file-modtime' is nil for a file deleted or changed on disk,
+and t for a new file never saved."
+  (and buffer-file-name
+       (buffer-modified-p)
+       (not buffer-read-only)
+       (not (string-match-p "^[ *]" (buffer-name)))
+       (file-directory-p (file-name-directory buffer-file-name))
+       (verify-visited-file-modtime)))
+
+(defun my/autosave-buffer ()
+  (when (my/autosave-safe-p)
+    (save-buffer)))
+
+;; Treemacs has no file watches (see ;;; Treemacs): catch up with external
+;; changes when Emacs gets the focus back.
+(defun my/treemacs-refresh-visible ()
+  (when-let* (((featurep 'treemacs))
+              (window (treemacs-get-local-window)))
+    ;; Writable: marking a deleted project root unreadable edits the buffer.
+    (with-current-buffer (window-buffer window)
+      (let ((inhibit-read-only t))
+        (treemacs--do-refresh (current-buffer) 'all)))))
+
+(defun my/on-focus-change ()
+  (my/autosave-buffer)
+  (when (frame-focus-state)
+    (when my/file-watches-lock-dirs
+      (my/filewatch-sweep)             ; resume from standby, see ;;; File watches
+      (my/treemacs-refresh-visible))
+    (auto-revert-buffers)))            ; revert unwatched buffers, re-add swept watches
+
 (when (>= emacs-major-version 27)
-  (setq after-focus-change-function
-        (lambda ()
-          (when (and (buffer-file-name)
-                     (not (string-match "^[ *]" (buffer-name)))
-                     (not buffer-read-only))
-            (save-buffer)))))
+  (setq after-focus-change-function #'my/on-focus-change))
 
 ;; Windows-specific system settings
 (when (eq system-type 'windows-nt)
@@ -754,6 +794,16 @@ With C-u: full absolute path."
 
 (add-hook 'vc-checkin-hook #'my/treemacs-refresh-current-file)
 
+;; Where watches lock folders, none for treemacs (the tree is refreshed on
+;; focus instead, see `my/file-watches-lock-dirs').
+;; Turning `treemacs-filewatch-mode' off only drops existing watches: treemacs
+;; adds new ones regardless, from inlined code that advice cannot reach.
+(defun my/treemacs-refuse-watch (orig file flags callback)
+  (unless (eq callback 'treemacs--filewatch-callback)
+    (funcall orig file flags callback)))
+(when my/file-watches-lock-dirs
+  (advice-add 'file-notify-add-watch :around #'my/treemacs-refuse-watch))
+
 (use-package treemacs
   :ensure t
   :defer t
@@ -768,13 +818,13 @@ With C-u: full absolute path."
         ("C-x t M-t" . treemacs-find-tag))
   :config
   ;; Performance settings for Windows
-  (setq treemacs-file-event-delay      2000   ; file-watch polling interval ms
+  (setq treemacs-file-event-delay      2000   ; ms to batch file events before refresh
         treemacs-silent-refresh        t
         treemacs-silent-filewatch      t
         treemacs-collapse-dirs         0       ; no single-child dir merging (extra stat calls)
         treemacs-is-never-other-window nil)
   (treemacs-follow-mode -1)           ; don't track current buffer in tree
-  (treemacs-filewatch-mode 1)         ; OS push events (ReadDirectoryChangesW), not polling — safe
+  (treemacs-filewatch-mode (if my/file-watches-lock-dirs -1 1)) ; see `my/treemacs-refuse-watch'
   (treemacs-git-mode 'deferred)       ; renders from cache immediately, git update is async
   (define-key treemacs-mode-map (kbd "<right>") #'treemacs-TAB-action)
   (define-key treemacs-mode-map (kbd "<left>")  #'treemacs-TAB-action)
@@ -1633,6 +1683,17 @@ Without an `ssh-connect' command, TRAMP is used in every case."
 
 (add-hook 'eglot-connect-hook #'my/eglot-limit-servers)
 
+;; Where watches lock folders (`my/file-watches-lock-dirs'), refuse the
+;; servers' file watch requests: eglot would watch every project directory.
+;; Accepted silently, so the server keeps relying on the client instead of
+;; starting its own watchers. Files changed outside Emacs are seen when opened.
+(when my/file-watches-lock-dirs
+  (with-eval-after-load 'eglot
+    (cl-defmethod eglot-register-capability
+      ((_server eglot-lsp-server) (_method (eql workspace/didChangeWatchedFiles))
+       _id &rest _)
+      (list t "file watches disabled"))))
+
 (use-package yasnippet
   :ensure t
   :config
@@ -2228,23 +2289,17 @@ event and re-watch or fall back to polling."
       (unless (file-notify-valid-p desc)
         (setq dead (1+ dead))
         (file-notify-rm-watch desc)))
-    (my/filewatch--log "sweep: removed %d dead watch(es), %d live"
-                       dead (hash-table-count file-notify-descriptors))
+    (when (> dead 0)
+      (my/filewatch--log "sweep: removed %d dead watch(es), %d live"
+                         dead (hash-table-count file-notify-descriptors)))
     (when (called-interactively-p 'interactive)
       (message "Removed %d dead file watch(es), %d live"
                dead (hash-table-count file-notify-descriptors)))
     dead))
 
-;; Emacs gets no resume event on Windows: a 30s timer firing much later
-;; than planned means the machine slept.
-(defvar my/filewatch--last-tick (float-time))
-(defun my/filewatch--resume-check ()
-  (let ((now (float-time)))
-    (when (> (- now my/filewatch--last-tick) 90)
-      (my/filewatch--log "resume detected (%.0fs gap)" (- now my/filewatch--last-tick))
-      (my/filewatch-sweep))
-    (setq my/filewatch--last-tick now)))
-(run-with-timer 30 30 #'my/filewatch--resume-check)
+;; Emacs gets no resume event on Windows, but focus always comes back after
+;; one: `my/on-focus-change' sweeps (cheap, few watches left) instead of a
+;; timer polling for gaps.
 
 ;;; Project
 (use-package project
